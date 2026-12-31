@@ -3,7 +3,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
-import { createServerFn } from "@tanstack/react-start";
+import { createIsomorphicFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { createTRPCClient, httpBatchStreamLink, loggerLink } from "@trpc/client";
 import { createTRPCOptionsProxy } from "@trpc/tanstack-react-query";
@@ -15,14 +15,15 @@ import type { PermissionsDefinition } from "~/lib/permix/permissions";
 import { deniedRules } from "~/lib/permix/permissions";
 import { getUrl } from "~/lib/utils";
 import { TRPCProvider } from "~/trpc/react";
+import { pickForwardedHeaders } from "~/trpc/request-headers";
 import type { AppRouter } from "~/trpc/router";
 import { routeTree } from "./routeTree.gen";
 
-const getHeaders = createServerFn({ method: "GET" }).handler(async () => {
-  const headers = getRequestHeaders();
-
-  return Object.fromEntries(headers);
-});
+// Browser requests are same-origin and carry cookies on their own. Only SSR calls
+// need the incoming request's headers passed on.
+const getHeaders = createIsomorphicFn()
+  .server(() => pickForwardedHeaders(getRequestHeaders()))
+  .client((): Record<string, string> => ({}));
 
 export function getRouter() {
   const queryClient = new QueryClient({
@@ -43,9 +44,7 @@ export function getRouter() {
       httpBatchStreamLink({
         transformer: superjson,
         url: getUrl(),
-        async headers() {
-          return await getHeaders();
-        },
+        headers: () => getHeaders(),
       }),
     ],
   });

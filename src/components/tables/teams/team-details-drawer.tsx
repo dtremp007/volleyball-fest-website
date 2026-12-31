@@ -492,7 +492,6 @@ function TeamEditForm({
             <AvatarUpload
               initialUrl={draft.logoUrl || undefined}
               onUploadSuccess={(url) => setField("logoUrl", url)}
-              onUploadError={(message) => toast.error(message)}
               disabled={disabled}
             />
           </div>

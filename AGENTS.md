@@ -102,7 +102,7 @@ src/
 
 ### Auth and roles
 
-Roles are **global** (not per-season), stored on `user.role`. Parse with `parseUserRole` in `src/lib/auth/roles.ts`. Do not treat every logged-in user as a full admin.
+Roles are **global** (not per-season), stored on `user.role`. Parse with `parseUserRole` in `src/lib/auth/roles.ts`, which returns `null` (no permissions) for unknown roles. Do not treat every logged-in user as a full admin.
 
 | Role           | Access                                                                                                                                                          |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -121,7 +121,7 @@ Permissions:
 - Config: `src/lib/auth/auth.ts` (Better Auth `admin` plugin; `additionalFields.role` is not user-writable at signup)
 - Session enforced on `(authenticated)/` routes via `beforeLoad` redirect to `/login`
 - Auth API: `src/routes/api/auth.$.ts`
-- **Signup is invite-only:** new accounts require `VITE_SIGNUP_INVITE_CODE` at `/signup`. Admins can also create users (email + password + role) on `/users` without the invite code.
+- **Signup is invite-only:** new accounts require `SIGNUP_INVITE_CODE` at `/signup`, checked on the server in `src/lib/auth/auth.ts` (never expose it as a `VITE_` variable). Without it, signup is closed. New accounts get the `scorekeeper` role; an admin promotes them on `/users`. GitHub/Google sign-in works for existing users only. Admins can also create users (email + password + role) on `/users` without the invite code.
 
 ## Routes Map
 
@@ -175,7 +175,7 @@ and owns the breadcrumb row plus the horizontal season menu.
 | ------------------- | ---------------------------- |
 | `/api/trpc/$`       | tRPC handler                 |
 | `/api/auth/$`       | Better Auth handler          |
-| `/api/upload-image` | R2 image upload (team logos) |
+| `/api/upload-image` | R2 image upload (team logos). Admins anytime; anonymous only while a season is `signup_open`, rate limited |
 | `/api/event-pdf`    | Event schedule PDF           |
 | `/api/team-pdf`     | Team roster PDF              |
 
