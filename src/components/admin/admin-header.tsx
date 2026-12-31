@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useRouterState } from "@tanstack/react-ro
 import { CalendarDays, Check, ChevronsUpDown, Plus } from "lucide-react";
 import { useEffect } from "react";
 import { SeasonStatusDialog } from "~/components/admin/season-status-dialog";
+import { BrandLogo } from "~/components/brand-logo";
 import { SignOutButton } from "~/components/sign-out-button";
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";
 import { Button } from "~/components/ui/button";
@@ -75,7 +76,7 @@ export function AdminHeader({ user }: Props) {
     <header className="bg-background sticky top-0 z-40 border-b">
       <div className="container mx-auto flex h-16 items-center gap-3 px-4">
         <Link to="/" className="flex shrink-0 items-center gap-2">
-          <img src="/icon-no-bg-512.png" alt="Volleyball Fest" className="size-9" />
+          <BrandLogo size={36} alt="Volleyball Fest" className="size-9" />
           <span className="hidden font-semibold tracking-tight sm:inline">
             Go to Site
           </span>
