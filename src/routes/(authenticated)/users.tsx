@@ -184,7 +184,7 @@ function UsersPage() {
                   <TableCell>{user.email}</TableCell>
                   <TableCell className="w-48">
                     <NativeSelect
-                      value={currentRole}
+                      value={currentRole ?? ""}
                       disabled={updateRole.isPending || disableDemote}
                       aria-label={`Role for ${user.name}`}
                       onChange={(event) =>
@@ -194,6 +194,11 @@ function UsersPage() {
                         })
                       }
                     >
+                      {!currentRole && (
+                        <NativeSelectOption value="" disabled>
+                          No access
+                        </NativeSelectOption>
+                      )}
                       <NativeSelectOption value="admin">
                         {roleLabels.admin}
                       </NativeSelectOption>

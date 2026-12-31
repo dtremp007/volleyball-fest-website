@@ -4,22 +4,24 @@ import { useEffect } from "react";
 import { Button } from "~/components/ui/button";
 import { useFileUpload } from "~/hooks/use-file-upload";
 import { useImageUploadHandler } from "~/hooks/use-image-upload-handler";
+import { ALLOWED_IMAGE_TYPES } from "~/lib/uploads/image";
+import { UPLOAD_MESSAGES, type UploadLocale } from "~/lib/uploads/messages";
 
 interface AvatarUploadProps {
   initialUrl?: string;
   onUploadSuccess?: (url: string) => void;
-  onUploadError?: (error: string) => void;
+  locale?: UploadLocale;
   disabled?: boolean;
 }
 
 export default function AvatarUpload({
   initialUrl,
   onUploadSuccess,
-  onUploadError,
+  locale = "en",
   disabled = false,
 }: AvatarUploadProps) {
   const [
-    { files, isDragging },
+    { files, isDragging, errors },
     {
       removeFile,
       openFileDialog,
@@ -30,27 +32,24 @@ export default function AvatarUpload({
       handleDrop,
     },
   ] = useFileUpload({
-    accept: "image/*",
+    accept: ALLOWED_IMAGE_TYPES.join(","),
     onFilesAdded: (addedFiles) => {
       // Upload files to server when they're added
       addedFiles.forEach((fileWithPreview) => {
         if (fileWithPreview.file instanceof File) {
-          uploadFile(fileWithPreview.file);
+          uploadFile(fileWithPreview.file).then((uploaded) => {
+            // Don't keep previewing an image that was never stored
+            if (!uploaded) removeFile(fileWithPreview.id);
+          });
         }
       });
     },
   });
 
   const { uploadFile, uploading, uploadProgress } = useImageUploadHandler({
+    locale,
     onSuccess: (uploadedFile) => {
       onUploadSuccess?.(uploadedFile.url);
-    },
-    onError: (fileName, error) => {
-      onUploadError?.(error.message);
-      // Remove the file from the client state if upload fails
-      if (files[0]?.file instanceof File && files[0].file.name === fileName) {
-        removeFile(files[0].id);
-      }
     },
   });
 
@@ -127,6 +126,12 @@ export default function AvatarUpload({
           disabled={disabled}
         />
       </div>
+      {errors.length > 0 && (
+        // The file type is the only thing useFileUpload validates here
+        <p role="alert" className="text-destructive text-xs">
+          {UPLOAD_MESSAGES[locale].invalid_type}
+        </p>
+      )}
     </div>
   );
 }

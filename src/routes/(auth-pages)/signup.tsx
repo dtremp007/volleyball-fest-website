@@ -6,9 +6,9 @@ import z from "zod";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
-import { env } from "~/env/client";
 import authClient from "~/lib/auth/auth-client";
 import { authQueryOptions } from "~/lib/auth/queries";
+import { encodeInviteCode, SIGNUP_INVITE_HEADER } from "~/lib/auth/signup-invite";
 
 export const Route = createFileRoute("/(auth-pages)/signup")({
   component: SignupForm,
@@ -24,13 +24,22 @@ function SignupForm() {
   const navigate = useNavigate();
 
   const { mutate: signupMutate, isPending } = useMutation({
-    mutationFn: async (data: { name: string; email: string; password: string }) => {
+    mutationFn: async ({
+      inviteCode,
+      ...data
+    }: {
+      name: string;
+      email: string;
+      password: string;
+      inviteCode: string;
+    }) => {
       await authClient.signUp.email(
         {
           ...data,
           callbackURL: redirectUrl,
         },
         {
+          headers: { [SIGNUP_INVITE_HEADER]: encodeInviteCode(inviteCode) },
           onError: ({ error }) => {
             toast.error(error.message || "An error occurred while signing up.");
           },
@@ -61,13 +70,7 @@ function SignupForm() {
       return;
     }
 
-    // Validate invite code
-    if (inviteCode !== env.VITE_SIGNUP_INVITE_CODE) {
-      toast.error("Invalid invite code. Please contact the administrator.");
-      return;
-    }
-
-    signupMutate({ name, email, password });
+    signupMutate({ name, email, password, inviteCode });
   };
 
   return (
