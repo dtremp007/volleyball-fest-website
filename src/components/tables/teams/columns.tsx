@@ -15,27 +15,80 @@ import { ActionsMenu } from "./actions-menu";
 
 export type Team = RouterOutputs["team"]["list"][number];
 
-function FarAwayCell({ team }: { team: Team }) {
+type TeamFlag = "hasPaid" | "isFarAway";
+
+/**
+ * Optimistic handlers for a boolean column: flip the cached list right away,
+ * roll that one value back on failure, then resync with the server.
+ */
+function useOptimisticTeamFlag(teamId: string, flag: TeamFlag) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const { seasonId } = Route.useParams();
+
+  const listFilter = { queryKey: trpc.team.list.queryKey({ seasonId }) };
+  const detailFilter = {
+    queryKey: trpc.team.getForSeason.queryKey({ seasonId, teamId }),
+  };
+
+  const setFlag = (value: Team[TeamFlag]) => {
+    queryClient.setQueriesData<Team[]>(listFilter, (teams) =>
+      teams?.map((team) => (team.id === teamId ? { ...team, [flag]: value } : team)),
+    );
+  };
+
+  const pendingFlagUpdates = () =>
+    queryClient.isMutating({ mutationKey: trpc.team.updateHasPaid.mutationKey() }) +
+    queryClient.isMutating({ mutationKey: trpc.team.updateIsFarAway.mutationKey() });
+
+  return {
+    onMutate: async (value: boolean) => {
+      await Promise.all([
+        queryClient.cancelQueries(listFilter),
+        queryClient.cancelQueries(detailFilter),
+      ]);
+      const previous = queryClient
+        .getQueriesData<Team[]>(listFilter)
+        .flatMap(([, teams]) => teams ?? [])
+        .find((team) => team.id === teamId)?.[flag];
+      setFlag(Number(value));
+      return { previous };
+    },
+    onSuccess: () => {
+      toast.success("Team updated");
+    },
+    onError: (error: { message: string }, context: { previous?: Team[TeamFlag] }) => {
+      // Restore only this value, so other in-flight toggles are left alone.
+      if (context.previous !== undefined) setFlag(context.previous);
+      toast.error(`Failed to update team: ${error.message}`);
+    },
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries(detailFilter),
+        // Always mark the list stale, but don't refetch while another save is in
+        // flight: that would briefly undo its optimistic value.
+        queryClient.invalidateQueries({
+          ...listFilter,
+          refetchType: pendingFlagUpdates() > 1 ? "none" : "active",
+        }),
+      ]);
+    },
+  };
+}
+
+function FarAwayCell({ team }: { team: Team }) {
+  const trpc = useTRPC();
+  const { seasonId } = Route.useParams();
   const { check } = usePermissions();
   const canUpdate = check("team.update");
+  const optimistic = useOptimisticTeamFlag(team.id, "isFarAway");
 
   const updateIsFarAwayMutation = useMutation(
     trpc.team.updateIsFarAway.mutationOptions({
-      onSuccess: async () => {
-        toast.success("Team updated");
-        await queryClient.invalidateQueries({
-          queryKey: trpc.team.getForSeason.queryKey({ seasonId, teamId: team.id }),
-        });
-        await queryClient.invalidateQueries({
-          queryKey: trpc.team.list.queryKey({ seasonId }),
-        });
-      },
-      onError: () => {
-        toast.error("Failed to update team");
-      },
+      onMutate: ({ isFarAway }) => optimistic.onMutate(isFarAway),
+      onSuccess: optimistic.onSuccess,
+      onError: (error, _variables, context) => optimistic.onError(error, context ?? {}),
+      onSettled: optimistic.onSettled,
     }),
   );
 
@@ -71,25 +124,17 @@ function FarAwayCell({ team }: { team: Team }) {
 
 function HasPaidCell({ team }: { team: Team }) {
   const trpc = useTRPC();
-  const queryClient = useQueryClient();
   const { seasonId } = Route.useParams();
   const { check } = usePermissions();
   const canUpdate = check("team.update");
+  const optimistic = useOptimisticTeamFlag(team.id, "hasPaid");
 
   const updateHasPaidMutation = useMutation(
     trpc.team.updateHasPaid.mutationOptions({
-      onSuccess: async () => {
-        toast.success("Team updated");
-        await queryClient.invalidateQueries({
-          queryKey: trpc.team.getForSeason.queryKey({ seasonId, teamId: team.id }),
-        });
-        await queryClient.invalidateQueries({
-          queryKey: trpc.team.list.queryKey({ seasonId }),
-        });
-      },
-      onError: () => {
-        toast.error("Failed to update team");
-      },
+      onMutate: ({ hasPaid }) => optimistic.onMutate(hasPaid),
+      onSuccess: optimistic.onSuccess,
+      onError: (error, _variables, context) => optimistic.onError(error, context ?? {}),
+      onSettled: optimistic.onSettled,
     }),
   );
 

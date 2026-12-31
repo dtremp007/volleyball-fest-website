@@ -1,3 +1,4 @@
+import { useSuspenseQuery } from "@tanstack/react-query";
 import {
   createFileRoute,
   Link,
@@ -19,23 +20,26 @@ import {
 } from "~/components/ui/breadcrumb";
 import { usePermissions } from "~/hooks/use-permissions";
 import type { PermissionsDefinition } from "~/lib/permix/permissions";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
+import { useTRPC } from "~/trpc/react";
 
 export const Route = createFileRoute("/(authenticated)/seasons/$seasonId")({
   component: SeasonLayout,
   loader: async ({ context, params }) => {
-    const [season, categories] = await Promise.all([
-      context.queryClient.fetchQuery(
-        context.trpc.season.getById.queryOptions({ id: params.seasonId }),
-      ),
-      context.queryClient.fetchQuery(context.trpc.category.getAll.queryOptions()),
+    const seasonQuery = context.trpc.season.getById.queryOptions({ id: params.seasonId });
+    const [cachedSeason] = await Promise.all([
+      loadCachedFirst(context.queryClient, seasonQuery),
+      loadCachedFirst(context.queryClient, context.trpc.category.getAll.queryOptions()),
     ]);
+    // Never redirect on the strength of a cached "not found".
+    const season =
+      cachedSeason ?? (await context.queryClient.query({ ...seasonQuery, staleTime: 0 }));
     if (!season) {
       throw redirect({
         to: "/seasons",
         search: { notice: "season-not-found" },
       });
     }
-    return { season, categories };
   },
 });
 
@@ -86,7 +90,8 @@ const breadcrumbSegmentLabels: Record<string, string> = {
 
 function SeasonLayout() {
   const { seasonId } = Route.useParams();
-  const { categories } = Route.useLoaderData();
+  const trpc = useTRPC();
+  const { data: categories } = useSuspenseQuery(trpc.category.getAll.queryOptions());
   const { check } = usePermissions();
   const visibleLinks = seasonLinks.filter((link) => check(link.permission));
   const pathname = useRouterState({ select: (state) => state.location.pathname });

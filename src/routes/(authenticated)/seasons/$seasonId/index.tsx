@@ -1,3 +1,4 @@
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CalendarDays } from "lucide-react";
 import { Suspense } from "react";
@@ -13,6 +14,8 @@ import {
 } from "~/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { assertPermission } from "~/lib/permix/assert";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
+import { useTRPC } from "~/trpc/react";
 import { EventsDataTable, EventsSkeleton } from "../../../../components/tables/events";
 import { EventDetailsDrawer } from "../../../../components/tables/events/event-details-drawer";
 import {
@@ -34,25 +37,14 @@ export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/")({
     matchupId: z.string().optional(),
   }),
   loader: async ({ params, context }) => {
-    const [season, categories, teams, matchupsData] = await Promise.all([
-      context.queryClient.fetchQuery(
-        context.trpc.season.getById.queryOptions({ id: params.seasonId }),
-      ),
-      context.queryClient.fetchQuery(context.trpc.category.getAll.queryOptions()),
-      context.queryClient.fetchQuery(
-        context.trpc.team.list.queryOptions({ seasonId: params.seasonId }),
-      ),
-      context.queryClient.fetchQuery(
-        context.trpc.matchup.getBySeasonId.queryOptions({ seasonId: params.seasonId }),
-      ),
+    const { queryClient, trpc } = context;
+    const { seasonId } = params;
+    await Promise.all([
+      loadCachedFirst(queryClient, trpc.season.getById.queryOptions({ id: seasonId })),
+      loadCachedFirst(queryClient, trpc.category.getAll.queryOptions()),
+      loadCachedFirst(queryClient, trpc.team.list.queryOptions({ seasonId })),
+      loadCachedFirst(queryClient, trpc.matchup.getBySeasonId.queryOptions({ seasonId })),
     ]);
-
-    return {
-      season,
-      categories,
-      teams,
-      matchups: matchupsData.matchups,
-    };
   },
 });
 
@@ -84,7 +76,15 @@ function SeasonOverviewPage() {
   const { seasonId } = Route.useParams();
   const navigate = Route.useNavigate();
   const { view = "events" } = Route.useSearch();
-  const { season, categories, teams, matchups } = Route.useLoaderData();
+  const trpc = useTRPC();
+  const { data: season } = useSuspenseQuery(
+    trpc.season.getById.queryOptions({ id: seasonId }),
+  );
+  const { data: categories } = useSuspenseQuery(trpc.category.getAll.queryOptions());
+  const { data: teams } = useSuspenseQuery(trpc.team.list.queryOptions({ seasonId }));
+  const {
+    data: { matchups },
+  } = useSuspenseQuery(trpc.matchup.getBySeasonId.queryOptions({ seasonId }));
 
   const teamCategoryById = new Map(teams.map((team) => [team.id, team.category.id]));
   const matchupsByCategoryId = new Map<string, number>();

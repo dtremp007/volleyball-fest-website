@@ -5,6 +5,7 @@ import {
   redirect,
   useRouterState,
 } from "@tanstack/react-router";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
 import { cn } from "~/lib/utils";
 
 export const Route = createFileRoute(
@@ -12,10 +13,17 @@ export const Route = createFileRoute(
 )({
   component: ConfigureCategoryLayout,
   loader: async ({ params, context }) => {
-    const categories = await context.queryClient.fetchQuery(
-      context.trpc.category.getAll.queryOptions(),
-    );
-    if (!categories.some((category) => category.id === params.categoryId)) {
+    const categoriesQuery = context.trpc.category.getAll.queryOptions();
+    const includesCategory = (categories: { id: string }[]) =>
+      categories.some((category) => category.id === params.categoryId);
+
+    const exists =
+      includesCategory(await loadCachedFirst(context.queryClient, categoriesQuery)) ||
+      // A newly added category may be missing from the cache, so check the server.
+      includesCategory(
+        await context.queryClient.query({ ...categoriesQuery, staleTime: 0 }),
+      );
+    if (!exists) {
       throw redirect({
         to: "/seasons/$seasonId/configure",
         params: { seasonId: params.seasonId },

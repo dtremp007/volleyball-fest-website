@@ -9,7 +9,7 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
-import authClient from "~/lib/auth/auth-client";
+import { usePermissions } from "~/hooks/use-permissions";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
 import { useTRPC } from "~/trpc/react";
 
@@ -154,10 +154,10 @@ function EditableScoreCell({
 export function PlayoffEventMatchupsScoreTable({ eventId }: Props) {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery(
+  const { data } = useQuery(
     trpc.playoff.getEventMatchupsForScoring.queryOptions({ eventId }),
   );
-  const { data: session } = authClient.useSession();
+  const { check } = usePermissions();
 
   const scoreQueryKey = trpc.playoff.getEventMatchupsForScoring.queryKey({ eventId });
   const { mutateAsync: saveSetScore } = useMutation(
@@ -187,8 +187,7 @@ export function PlayoffEventMatchupsScoreTable({ eventId }: Props) {
     [data, saveSetScore],
   );
 
-  if (!data || data.matchups.length === 0) return null;
-  if (!session?.user || isLoading) return null;
+  if (!check("score.update") || !data || data.matchups.length === 0) return null;
 
   const { event, matchups } = data;
   const maxSets = Math.max(1, ...matchups.map((matchup) => matchup.bestOf));
