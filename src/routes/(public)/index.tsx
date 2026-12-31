@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight, Trophy } from "lucide-react";
 
+import { BrandLogo } from "~/components/brand-logo";
 import { EventList } from "~/components/schedule/event-list";
 import { PreviousSeasonsSection, SeasonStandings } from "~/components/standings";
 import { Badge } from "~/components/ui/badge";
@@ -14,7 +15,6 @@ export const Route = createFileRoute("/(public)/")({
       subtitle: "La liga de voleibol más emocionante de Cuauhtémoc",
       ctaText: "Inscribe tu equipo",
       ctaVisible: false,
-      imageUrl: "/hero.jpeg",
     };
 
     const { competitionSeason, registrationSeason, completedSeasons } =
@@ -24,22 +24,23 @@ export const Route = createFileRoute("/(public)/")({
 
     const isActiveCompetition = competitionSeason?.state === "active";
 
-    const schedule = competitionSeason
-      ? await context.queryClient.fetchQuery(
-          context.trpc.matchup.getPublicUnifiedSchedule.queryOptions({
-            seasonId: competitionSeason.id,
-            upcomingOnly: true,
-          }),
-        )
-      : [];
-
-    const standings = isActiveCompetition
-      ? await context.queryClient.fetchQuery(
-          context.trpc.matchup.getStandings.queryOptions({
-            seasonId: competitionSeason.id,
-          }),
-        )
-      : [];
+    const [schedule, standings] = await Promise.all([
+      competitionSeason
+        ? context.queryClient.fetchQuery(
+            context.trpc.matchup.getPublicUnifiedSchedule.queryOptions({
+              seasonId: competitionSeason.id,
+              upcomingOnly: true,
+            }),
+          )
+        : [],
+      isActiveCompetition
+        ? context.queryClient.fetchQuery(
+            context.trpc.matchup.getStandings.queryOptions({
+              seasonId: competitionSeason.id,
+            }),
+          )
+        : [],
+    ]);
 
     return {
       heroContent: { ...heroContent, ctaVisible: Boolean(registrationSeason) },
@@ -56,7 +57,6 @@ const heroDefaults = {
   subtitle: "La liga de voleibol más emocionante de Cuauhtémoc",
   ctaText: "Inscribe tu equipo",
   ctaVisible: false,
-  imageUrl: "/hero.jpeg",
 };
 
 function LandingPage() {
@@ -75,20 +75,28 @@ function LandingPage() {
       {/* Hero Section */}
       <section className="relative flex min-h-[calc(100vh-64px)] items-center justify-center overflow-hidden">
         {/* Background Image */}
-        <div
-          className="absolute inset-0 bg-cover bg-center bg-no-repeat"
-          style={{ backgroundImage: `url('${hero.imageUrl}')` }}
-        />
+        <picture>
+          <source
+            type="image/webp"
+            srcSet="/hero-800.webp 800w, /hero-1200.webp 1200w, /hero-1600.webp 1600w"
+            // object-cover scales by height on tall screens (image is 3:2)
+            sizes="max(100vw, calc((100vh - 64px) * 1.5))"
+          />
+          <img
+            src="/hero.jpeg"
+            alt=""
+            width={1600}
+            height={1066}
+            fetchPriority="high"
+            className="absolute inset-0 size-full object-cover"
+          />
+        </picture>
         {/* Overlay */}
         <div className="absolute inset-0 bg-linear-to-b from-black/30 to-black/40" />
 
         {/* Content */}
         <div className="relative z-10 mx-auto max-w-5xl px-6 text-center">
-          <img
-            src="/icon-no-bg-512.png"
-            alt="Volleyball Fest"
-            className="mx-auto size-32"
-          />
+          <BrandLogo size={128} alt="Volleyball Fest" className="mx-auto size-32" />
 
           <h1 className="mb-6 text-6xl font-bold tracking-tight text-white md:text-7xl lg:text-8xl">
             {String(hero.title).includes(" ") ? (

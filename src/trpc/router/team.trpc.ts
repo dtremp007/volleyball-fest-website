@@ -41,11 +41,11 @@ export const teamRouter = {
       return await getTeamsBySeasonId(db, input.seasonId, input.categoryId);
     }),
 
-  listPublic: publicProcedure
-    .input(z.object({ seasonId: z.string() }))
-    .query(async ({ input }) => {
-      return await getPublicTeamsBySeasonId(db, input.seasonId);
-    }),
+  // Season lookup + teams in one request, so /equipos needs no client waterfall.
+  listPublicCurrent: publicProcedure.query(async () => {
+    const { teamsSeason } = await getPublicSeasonContext(db);
+    return teamsSeason ? await getPublicTeamsBySeasonId(db, teamsSeason.id) : [];
+  }),
 
   getPublicById: publicProcedure
     .input(z.object({ seasonId: z.string(), teamId: z.string() }))

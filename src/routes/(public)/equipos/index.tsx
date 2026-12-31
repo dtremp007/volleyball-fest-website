@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight, Search, Users } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -17,27 +17,21 @@ import { useTRPC } from "~/trpc/react";
 
 export const Route = createFileRoute("/(public)/equipos/")({
   component: EquiposPage,
+  pendingComponent: TeamsPending,
+  loader: async ({ context }) => {
+    await context.queryClient.ensureQueryData(
+      context.trpc.team.listPublicCurrent.queryOptions(),
+    );
+  },
 });
 
 function EquiposPage() {
   const trpc = useTRPC();
   const [search, setSearch] = useState("");
 
-  // Prefer the season open for signup (or closed but not yet active), else competition.
-  const { data: publicContext, isLoading: seasonLoading } = useQuery(
-    trpc.season.getPublicContext.queryOptions(),
-  );
-  const currentSeason = publicContext?.teamsSeason;
-
-  const { data: teams, isLoading: teamsLoading } = useQuery(
-    trpc.team.listPublic.queryOptions(
-      { seasonId: currentSeason?.id ?? "" },
-      { enabled: !!currentSeason?.id },
-    ),
-  );
+  const { data: teams } = useSuspenseQuery(trpc.team.listPublicCurrent.queryOptions());
 
   const teamsByCategory = useMemo(() => {
-    if (!teams) return {};
     return teams.reduce(
       (acc, team) => {
         const cat = team.category;
@@ -68,7 +62,6 @@ function EquiposPage() {
   }, [teamsByCategory, search]);
 
   const categories = Object.keys(filteredTeamsByCategory);
-  const isLoading = seasonLoading || teamsLoading;
 
   return (
     <div className="min-h-screen">
@@ -100,9 +93,7 @@ function EquiposPage() {
 
       <section className="py-12">
         <div className="mx-auto max-w-6xl px-6">
-          {isLoading ? (
-            <TeamsSkeleton />
-          ) : categories.length === 0 ? (
+          {categories.length === 0 ? (
             <EmptyState search={search} />
           ) : (
             <div className="space-y-12">
@@ -148,6 +139,10 @@ function TeamCard({ team }: { team: Team }) {
               <img
                 src={team.logoUrl}
                 alt={team.name}
+                width={64}
+                height={64}
+                loading="lazy"
+                decoding="async"
                 className="size-full object-cover"
               />
             ) : (
@@ -176,6 +171,14 @@ function TeamCard({ team }: { team: Team }) {
         </Button>
       </CardContent>
     </Card>
+  );
+}
+
+function TeamsPending() {
+  return (
+    <div className="mx-auto min-h-screen max-w-6xl px-6 py-28">
+      <TeamsSkeleton />
+    </div>
   );
 }
 
