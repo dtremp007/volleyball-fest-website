@@ -1,5 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { season, team } from "./team.schema";
 
 export const schedulePreset = sqliteTable("schedule_preset", {
@@ -44,33 +44,46 @@ export const scheduleConfig = sqliteTable("schedule_config", {
   }),
 });
 
-export const scheduleEvent = sqliteTable("schedule_event", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  startTime: text("start_time").notNull(), // YYYY-MM-DD format
-  seasonId: text("season_id")
-    .notNull()
-    .references(() => season.id, { onDelete: "cascade" }),
-});
+export const scheduleEvent = sqliteTable(
+  "schedule_event",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    startTime: text("start_time").notNull(), // YYYY-MM-DD format
+    seasonId: text("season_id")
+      .notNull()
+      .references(() => season.id, { onDelete: "cascade" }),
+  },
+  (t) => [index("schedule_event_seasonId_idx").on(t.seasonId)],
+);
 
-export const matchup = sqliteTable("matchup", {
-  id: text("id").primaryKey(),
-  teamAId: text("team_a_id")
-    .notNull()
-    .references(() => team.id, { onDelete: "cascade" }),
-  teamBId: text("team_b_id")
-    .notNull()
-    .references(() => team.id, { onDelete: "cascade" }),
-  seasonId: text("season_id")
-    .notNull()
-    .references(() => season.id, { onDelete: "cascade" }),
-  // Scheduling fields - null means unscheduled
-  eventId: text("event_id").references(() => scheduleEvent.id, { onDelete: "set null" }),
-  courtId: text("court_id"), // 'A' or 'B', null if unscheduled
-  slotIndex: integer("slot_index"), // 0-based index for time slot, null if unscheduled
-  duration: integer("duration").notNull().default(45), // in minutes
-  bestOf: integer("best_of").notNull().default(3),
-});
+export const matchup = sqliteTable(
+  "matchup",
+  {
+    id: text("id").primaryKey(),
+    teamAId: text("team_a_id")
+      .notNull()
+      .references(() => team.id, { onDelete: "cascade" }),
+    teamBId: text("team_b_id")
+      .notNull()
+      .references(() => team.id, { onDelete: "cascade" }),
+    seasonId: text("season_id")
+      .notNull()
+      .references(() => season.id, { onDelete: "cascade" }),
+    // Scheduling fields - null means unscheduled
+    eventId: text("event_id").references(() => scheduleEvent.id, {
+      onDelete: "set null",
+    }),
+    courtId: text("court_id"), // 'A' or 'B', null if unscheduled
+    slotIndex: integer("slot_index"), // 0-based index for time slot, null if unscheduled
+    duration: integer("duration").notNull().default(45), // in minutes
+    bestOf: integer("best_of").notNull().default(3),
+  },
+  (t) => [
+    index("matchup_seasonId_idx").on(t.seasonId),
+    index("matchup_eventId_idx").on(t.eventId),
+  ],
+);
 
 // Relations
 export const schedulePresetRelations = relations(schedulePreset, ({ one, many }) => ({

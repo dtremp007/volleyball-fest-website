@@ -27,7 +27,7 @@ import { auth } from "~/lib/auth/auth";
 import { parseUserRole } from "~/lib/auth/roles";
 import type { PermissionsDefinition } from "~/lib/permix/permissions";
 import { rulesForRole } from "~/lib/permix/permissions";
-import { seo } from "~/lib/utils";
+import { seo } from "~/lib/seo";
 import appCss from "~/styles.css?url";
 import type { AppRouter } from "~/trpc/router";
 

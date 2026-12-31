@@ -13,7 +13,7 @@ import { DefaultCatchBoundary } from "~/components/default-catch-boundary";
 import { DefaultNotFound } from "~/components/default-not-found";
 import type { PermissionsDefinition } from "~/lib/permix/permissions";
 import { deniedRules } from "~/lib/permix/permissions";
-import { getUrl } from "~/lib/utils";
+import { getUrl } from "~/lib/url";
 import { TRPCProvider } from "~/trpc/react";
 import { pickForwardedHeaders } from "~/trpc/request-headers";
 import type { AppRouter } from "~/trpc/router";
