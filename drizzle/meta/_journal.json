@@ -113,6 +113,13 @@
       "when": 1789063579460,
       "tag": "0015_user_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798760409670,
+      "tag": "0016_league_table_indexes",
+      "breakpoints": true
     }
   ]
 }
