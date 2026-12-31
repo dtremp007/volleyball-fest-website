@@ -1,10 +1,13 @@
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import z from "zod";
 import { PlayoffEventMatchupsScoreTable } from "~/components/schedule/playoff-event-matchups-score-table";
 import { Label } from "~/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "~/components/ui/native-select";
 import { assertPermission } from "~/lib/permix/assert";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
 import { formatEventDateForDisplay } from "~/lib/schedule/slot-times";
+import { useTRPC } from "~/trpc/react";
 
 function formatEventDate(event: { date: string }) {
   return formatEventDateForDisplay(event.date).toLocaleDateString("en-US", {
@@ -12,6 +15,12 @@ function formatEventDate(event: { date: string }) {
     day: "numeric",
     year: "numeric",
   });
+}
+
+function selectPlayoffEventId(events: { id: string }[], eventId: string | undefined) {
+  return events.some((event) => event.id === eventId)
+    ? eventId!
+    : (events[0]?.id ?? null);
 }
 
 export const Route = createFileRoute(
@@ -26,32 +35,35 @@ export const Route = createFileRoute(
   }),
   loaderDeps: ({ search }) => ({ eventId: search.eventId }),
   loader: async ({ context, deps, params }) => {
-    const events = await context.queryClient.fetchQuery(
+    const events = await loadCachedFirst(
+      context.queryClient,
       context.trpc.playoff.getScheduleEvents.queryOptions({
         seasonId: params.seasonId,
       }),
     );
 
-    const selectedEventId = events.some((event) => event.id === deps.eventId)
-      ? deps.eventId!
-      : (events[0]?.id ?? null);
+    const selectedEventId = selectPlayoffEventId(events, deps.eventId);
 
     if (selectedEventId) {
-      await context.queryClient.fetchQuery(
+      await loadCachedFirst(
+        context.queryClient,
         context.trpc.playoff.getEventMatchupsForScoring.queryOptions({
           eventId: selectedEventId,
         }),
       );
     }
-
-    return { events, selectedEventId };
   },
 });
 
 function PlayoffScorecardPage() {
   const navigate = Route.useNavigate();
   const { eventId } = Route.useSearch();
-  const { events, selectedEventId } = Route.useLoaderData();
+  const { seasonId } = Route.useParams();
+  const trpc = useTRPC();
+  const { data: events } = useSuspenseQuery(
+    trpc.playoff.getScheduleEvents.queryOptions({ seasonId }),
+  );
+  const selectedEventId = selectPlayoffEventId(events, eventId);
   const manualEventId = events.some((event) => event.id === eventId)
     ? eventId
     : undefined;

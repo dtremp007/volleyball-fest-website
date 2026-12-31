@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AlertCircle, Loader2, Sparkles } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -30,6 +35,7 @@ import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "~/components/ui/native-select";
 import { assertPermission } from "~/lib/permix/assert";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
 import { formatEventDateForDisplay, getDatePart } from "~/lib/schedule/slot-times";
 import {
   getScheduleTemplateForDate,
@@ -51,32 +57,22 @@ export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/generat
     assertPermission(context.permix, "schedule.build");
   },
   loader: async ({ params, context }) => {
-    const [matchupsData, scheduleConfig, season, presets, drafts, categories] =
-      await Promise.all([
-        context.queryClient.fetchQuery(
-          context.trpc.matchup.getBySeasonId.queryOptions(
-            { seasonId: params.seasonId },
-            { staleTime: 0 },
-          ),
-        ),
-        context.queryClient.fetchQuery(
-          context.trpc.scheduleConfig.get.queryOptions({ seasonId: params.seasonId }),
-        ),
-        context.queryClient.fetchQuery(
-          context.trpc.season.getById.queryOptions({ id: params.seasonId }),
-        ),
-        context.queryClient.fetchQuery(
-          context.trpc.scheduleConfig.listPresets.queryOptions({
-            seasonId: params.seasonId,
-          }),
-        ),
-        context.queryClient.fetchQuery(
-          context.trpc.scheduleDraft.list.queryOptions({ seasonId: params.seasonId }),
-        ),
-        context.queryClient.fetchQuery(context.trpc.category.getAll.queryOptions()),
-      ]);
-
-    return { matchupsData, scheduleConfig, season, presets, drafts, categories };
+    const { queryClient, trpc } = context;
+    const { seasonId } = params;
+    await Promise.all([
+      loadCachedFirst(
+        queryClient,
+        trpc.matchup.getBySeasonId.queryOptions({ seasonId }, { staleTime: 0 }),
+      ),
+      loadCachedFirst(queryClient, trpc.scheduleConfig.get.queryOptions({ seasonId })),
+      loadCachedFirst(queryClient, trpc.season.getById.queryOptions({ id: seasonId })),
+      loadCachedFirst(
+        queryClient,
+        trpc.scheduleConfig.listPresets.queryOptions({ seasonId }),
+      ),
+      loadCachedFirst(queryClient, trpc.scheduleDraft.list.queryOptions({ seasonId })),
+      loadCachedFirst(queryClient, trpc.category.getAll.queryOptions()),
+    ]);
   },
 });
 
@@ -112,14 +108,22 @@ function datesFromEvents(events: Array<{ date: string }>): Date[] {
 
 function GeneratePage() {
   const { seasonId } = Route.useParams();
-  const { matchupsData, scheduleConfig, season, presets } = Route.useLoaderData();
   const navigate = useNavigate();
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const candidatesSectionRef = useRef<HTMLDivElement>(null);
 
-  const { data: liveMatchups } = useQuery(
+  const { data: matchupsData } = useSuspenseQuery(
     trpc.matchup.getBySeasonId.queryOptions({ seasonId }),
+  );
+  const { data: scheduleConfig } = useSuspenseQuery(
+    trpc.scheduleConfig.get.queryOptions({ seasonId }),
+  );
+  const { data: season } = useSuspenseQuery(
+    trpc.season.getById.queryOptions({ id: seasonId }),
+  );
+  const { data: presets } = useSuspenseQuery(
+    trpc.scheduleConfig.listPresets.queryOptions({ seasonId }),
   );
   const { data: drafts = [] } = useQuery(
     trpc.scheduleDraft.list.queryOptions({ seasonId }),
@@ -127,34 +131,34 @@ function GeneratePage() {
   const { data: categories = [] } = useQuery(trpc.category.getAll.queryOptions());
 
   const events = useMemo(() => {
-    const list = liveMatchups?.events ?? matchupsData.events;
-    return [...list].sort((a, b) => {
+    return [...matchupsData.events].sort((a, b) => {
       const byDate = a.date.localeCompare(b.date);
       return byDate !== 0 ? byDate : a.name.localeCompare(b.name);
     });
-  }, [liveMatchups?.events, matchupsData.events]);
+  }, [matchupsData.events]);
 
   const activePreset = scheduleConfig?.activePresetId
     ? presets.find((preset) => preset.id === scheduleConfig.activePresetId)
     : undefined;
 
-  const seasonMatchups = liveMatchups?.matchups ?? matchupsData.matchups;
+  const seasonMatchups = matchupsData.matchups;
   const totalMatchups = seasonMatchups.length;
   // Generating replaces every placement, so the server refuses once games are scored.
   const scoredMatchupCount = seasonMatchups.filter((matchup) => matchup.hasScores).length;
   const isLockedByScores = scoredMatchupCount > 0;
 
-  const [selectedDates, setSelectedDates] = useState<Date[]>(() =>
-    datesFromEvents(matchupsData.events),
-  );
+  // Form values follow the server (which may still be revalidating) until edited.
+  const [editedDates, setEditedDates] = useState<Date[] | null>(null);
+  const selectedDates = editedDates ?? datesFromEvents(matchupsData.events);
   const [candidateCount, setCandidateCount] = useState(3);
   const [effort, setEffort] = useState<CandidateEffort>("medium");
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
-    activePreset?.id ?? null,
+  const [editedPresetId, setEditedPresetId] = useState<string | null | undefined>(
+    undefined,
   );
-  const [weights, setWeights] = useState<SchedulingWeights>(
-    activePreset?.weights ?? DEFAULT_SCHEDULING_WEIGHTS,
-  );
+  const selectedPresetId =
+    editedPresetId === undefined ? (activePreset?.id ?? null) : editedPresetId;
+  const [editedWeights, setEditedWeights] = useState<SchedulingWeights | null>(null);
+  const weights = editedWeights ?? activePreset?.weights ?? DEFAULT_SCHEDULING_WEIGHTS;
   const [pendingAction, setPendingAction] = useState<PendingGenerateAction | null>(null);
 
   const hasExistingSchedule = events.length > 0;
@@ -367,7 +371,7 @@ function GeneratePage() {
                 selected={selectedDates}
                 onSelect={(dates) => {
                   if (dates) {
-                    setSelectedDates(Array.isArray(dates) ? dates : [dates]);
+                    setEditedDates(Array.isArray(dates) ? dates : [dates]);
                   }
                 }}
                 className="rounded-lg border shadow-sm"
@@ -414,8 +418,8 @@ function GeneratePage() {
             seasonId={seasonId}
             weights={weights}
             selectedPresetId={selectedPresetId}
-            onWeightsChange={setWeights}
-            onSelectedPresetIdChange={setSelectedPresetId}
+            onWeightsChange={setEditedWeights}
+            onSelectedPresetIdChange={setEditedPresetId}
           />
         </div>
 
