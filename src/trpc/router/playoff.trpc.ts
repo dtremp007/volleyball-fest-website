@@ -1,4 +1,4 @@
-import type { TRPCRouterRecord } from "@trpc/server";
+import { TRPCError, type TRPCRouterRecord } from "@trpc/server";
 import { z } from "zod";
 import { db } from "~/lib/db";
 import {
@@ -13,6 +13,7 @@ import {
   getPlayoffScheduleEventsBySeasonId,
   getPlayoffScheduleMatchupsBySeasonId,
   hasPlayoffScores,
+  PlayoffDownstreamScoresError,
   savePlayoffSchedule,
   savePlayoffSetScore,
 } from "~/lib/db/queries/playoff";
@@ -152,10 +153,18 @@ export const playoffRouter = {
         teamId: z.string(),
         set: z.number().int().positive(),
         points: z.number().int().min(0),
+        forceOverwrite: z.boolean().optional(),
       }),
     )
     .mutation(async ({ input }) => {
-      await savePlayoffSetScore(db, input);
+      try {
+        await savePlayoffSetScore(db, input);
+      } catch (error) {
+        if (error instanceof PlayoffDownstreamScoresError) {
+          throw new TRPCError({ code: "CONFLICT", message: error.message });
+        }
+        throw error;
+      }
       return { success: true };
     }),
 } satisfies TRPCRouterRecord;
