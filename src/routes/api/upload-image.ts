@@ -2,7 +2,18 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { createFileRoute } from "@tanstack/react-router";
 import { env } from "~/env/server";
 import { auth } from "~/lib/auth/auth";
-import { isAdminRole } from "~/lib/auth/roles";
+import { parseUserRole } from "~/lib/auth/roles";
+import { db } from "~/lib/db";
+import { getSeasonByState } from "~/lib/db/queries/season";
+import { rulesForRole } from "~/lib/permix/permissions";
+import { createRateLimiter, getClientIp } from "~/lib/rate-limit";
+import {
+  detectImageType,
+  IMAGE_EXTENSIONS,
+  isAllowedImageType,
+  MAX_IMAGE_SIZE,
+  type UploadErrorCode,
+} from "~/lib/uploads/image";
 
 // Initialize S3 client for Cloudflare R2
 const r2Client = new S3Client({
@@ -14,108 +25,91 @@ const r2Client = new S3Client({
   },
 });
 
-// Allowed image MIME types
-const ALLOWED_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "image/svg+xml",
-]);
+const checkPublicUploadLimit = createRateLimiter({
+  limit: 10,
+  windowMs: 10 * 60 * 1000,
+});
 
-// Max file size: 5MB
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
+// Room for multipart boundaries and part headers around the file itself.
+const MULTIPART_OVERHEAD = 16 * 1024;
+
+const ERRORS: Record<UploadErrorCode, { status: number; error: string }> = {
+  signup_closed: { status: 403, error: "Uploads are closed" },
+  rate_limited: { status: 429, error: "Too many uploads. Try again later" },
+  missing_file: { status: 400, error: "No file provided" },
+  invalid_type: { status: 415, error: "Only PNG, JPEG and WebP images are allowed" },
+  too_large: {
+    status: 413,
+    error: `File too large. Maximum size is ${MAX_IMAGE_SIZE / 1024 / 1024}MB`,
+  },
+  upload_failed: { status: 500, error: "Failed to upload file" },
+};
+
+function errorResponse(code: UploadErrorCode, headers?: HeadersInit) {
+  const { status, error } = ERRORS[code];
+  return Response.json({ code, error }, { status, headers });
+}
+
+async function canManageTeams(request: Request) {
+  const session = await auth.api.getSession({
+    headers: request.headers,
+    query: { disableCookieCache: true },
+  });
+  return rulesForRole(parseUserRole(session?.user.role)).team.update;
+}
+
+/** Captains register without an account, so uploads open along with signup. */
+async function rejectPublicUpload(request: Request): Promise<Response | null> {
+  const rateLimit = checkPublicUploadLimit(getClientIp(request.headers));
+  if (!rateLimit.allowed) {
+    return errorResponse("rate_limited", {
+      "Retry-After": String(rateLimit.retryAfterSeconds),
+    });
+  }
+
+  const openSeason = await getSeasonByState(db, "signup_open");
+  return openSeason ? null : errorResponse("signup_closed");
+}
 
 async function handleUpload({ request }: { request: Request }) {
   try {
-    const session = await auth.api.getSession({
-      headers: request.headers,
-      query: { disableCookieCache: true },
-    });
-    if (!session || !isAdminRole(session.user.role)) {
-      return new Response(JSON.stringify({ error: "Authentication required" }), {
-        status: 401,
-        headers: { "Content-Type": "application/json" },
-      });
+    if (!(await canManageTeams(request))) {
+      const rejection = await rejectPublicUpload(request);
+      if (rejection) return rejection;
     }
 
-    const formData = await request.formData();
-    const file = formData.get("file");
-
-    if (!file || !(file instanceof File)) {
-      return new Response(JSON.stringify({ error: "No file provided" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
+    // Reject oversized bodies before buffering them.
+    const contentLength = Number(request.headers.get("content-length"));
+    if (contentLength > MAX_IMAGE_SIZE + MULTIPART_OVERHEAD) {
+      return errorResponse("too_large");
     }
 
-    // Validate file type
-    if (!ALLOWED_TYPES.has(file.type)) {
-      return new Response(
-        JSON.stringify({
-          error: `Invalid file type: ${file.type}. Allowed: ${Array.from(ALLOWED_TYPES).join(", ")}`,
-        }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        },
-      );
-    }
+    const formData = await request.formData().catch(() => null);
+    const file = formData?.get("file");
+    if (!(file instanceof File)) return errorResponse("missing_file");
+    if (file.size > MAX_IMAGE_SIZE) return errorResponse("too_large");
+    if (!isAllowedImageType(file.type)) return errorResponse("invalid_type");
 
-    // Validate file size
-    if (file.size > MAX_FILE_SIZE) {
-      return new Response(
-        JSON.stringify({
-          error: `File too large. Maximum size is ${MAX_FILE_SIZE / 1024 / 1024}MB`,
-        }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        },
-      );
-    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const imageType = detectImageType(bytes);
+    if (imageType !== file.type) return errorResponse("invalid_type");
 
-    // Generate unique filename with timestamp and random suffix
-    const timestamp = Date.now();
-    const randomSuffix = Math.random().toString(36).substring(2, 8);
-    const extension = file.name.split(".").pop() || "jpg";
-    const key = `uploads/${timestamp}-${randomSuffix}.${extension}`;
+    const key = `uploads/${crypto.randomUUID()}.${IMAGE_EXTENSIONS[imageType]}`;
 
-    // Convert file to buffer
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    // Upload to R2
     await r2Client.send(
       new PutObjectCommand({
         Bucket: env.R2_BUCKET_NAME,
         Key: key,
-        Body: buffer,
-        ContentType: file.type,
-        // Set cache control for images
+        Body: bytes,
+        ContentType: imageType,
         CacheControl: "public, max-age=31536000, immutable",
       }),
     );
 
-    // Construct public URL
-    const publicUrl = `${env.R2_PUBLIC_URL}/${key}`;
-
-    return new Response(JSON.stringify({ url: publicUrl }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
+    return Response.json({ url: `${env.R2_PUBLIC_URL}/${key}` });
   } catch (error) {
     console.error("Upload error:", error);
-    return new Response(
-      JSON.stringify({
-        error: "Failed to upload file",
-        details: error instanceof Error ? error.message : "Unknown error",
-      }),
-      {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      },
-    );
+    return errorResponse("upload_failed");
   }
 }
 

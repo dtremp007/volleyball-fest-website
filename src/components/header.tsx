@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import React from "react";
 
+import { BrandLogo } from "~/components/brand-logo";
 import { Hamburger, Navbar, NavHeader, NavItem, NavList } from "./navbar";
 
 interface HeaderProps {
@@ -14,7 +15,7 @@ export const Header: React.FC<HeaderProps> = ({ links }) => {
         <div className="relative container mx-auto h-16 w-full px-4">
           <div className="absolute top-2 left-4 z-30">
             <Link to="/">
-              <img src="/icon-no-bg-512.png" alt="Logo" className="h-10" />
+              <BrandLogo size={40} alt="Logo" className="size-10" />
             </Link>
           </div>
           <NavHeader>

@@ -130,7 +130,7 @@ function SignupFormPage() {
                 <AvatarUpload
                   initialUrl={logoValue || undefined}
                   onUploadSuccess={(url) => form.setFieldValue("logoUrl", url)}
-                  onUploadError={(message) => toast.error(message)}
+                  locale="es"
                   disabled={registerMutation.isPending}
                 />
               </div>

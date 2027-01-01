@@ -1,6 +1,7 @@
 import { startOfDay, subDays } from "date-fns";
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { alias } from "drizzle-orm/sqlite-core";
 import { v4 as uuidv4 } from "uuid";
 import type { Database } from "~/lib/db";
 import { getCategories } from "~/lib/db/queries/category";
@@ -119,70 +120,65 @@ export async function deleteEvent(db: Database, id: string) {
 // ============== Matchups ==============
 
 export async function getMatchupsBySeasonId(db: Database, seasonId: string) {
-  const matchups = await db
-    .select({
-      id: schema.matchup.id,
-      teamAId: schema.matchup.teamAId,
-      teamBId: schema.matchup.teamBId,
-      seasonId: schema.matchup.seasonId,
-      eventId: schema.matchup.eventId,
-      courtId: schema.matchup.courtId,
-      slotIndex: schema.matchup.slotIndex,
-      duration: schema.matchup.duration,
-      bestOf: schema.matchup.bestOf,
-      teamAName: schema.seasonTeam.name,
-      teamALogo: schema.seasonTeam.logoUrl,
-      teamAUnavailableDates: schema.seasonTeam.unavailableDates,
-      teamAIsFarAway: schema.seasonTeam.isFarAway,
-    })
-    .from(schema.matchup)
-    .innerJoin(
-      schema.seasonTeam,
-      and(
-        eq(schema.matchup.teamAId, schema.seasonTeam.teamId),
-        eq(schema.matchup.seasonId, schema.seasonTeam.seasonId),
-      ),
-    )
-    .leftJoin(schema.scheduleEvent, eq(schema.matchup.eventId, schema.scheduleEvent.id))
-    .where(eq(schema.matchup.seasonId, seasonId))
-    .orderBy(
-      sql`(${schema.scheduleEvent.startTime} IS NULL) ASC`,
-      asc(schema.scheduleEvent.startTime),
-      sql`(${schema.matchup.slotIndex} IS NULL) ASC`,
-      asc(schema.matchup.slotIndex),
-    );
+  const teamA = alias(schema.seasonTeam, "team_a");
+  const teamB = alias(schema.seasonTeam, "team_b");
 
-  // Get team B info in a second query (drizzle limitation with multiple joins to same table)
-  const teamBInfo = await db
-    .select({
-      matchupId: schema.matchup.id,
-      teamBName: schema.seasonTeam.name,
-      teamBLogo: schema.seasonTeam.logoUrl,
-      teamBUnavailableDates: schema.seasonTeam.unavailableDates,
-      teamBIsFarAway: schema.seasonTeam.isFarAway,
-      category: schema.category.name,
-    })
-    .from(schema.matchup)
-    .innerJoin(
-      schema.seasonTeam,
-      and(
-        eq(schema.matchup.teamBId, schema.seasonTeam.teamId),
-        eq(schema.matchup.seasonId, schema.seasonTeam.seasonId),
+  const [matchups, pointRows] = await Promise.all([
+    db
+      .select({
+        id: schema.matchup.id,
+        teamAId: schema.matchup.teamAId,
+        teamBId: schema.matchup.teamBId,
+        seasonId: schema.matchup.seasonId,
+        eventId: schema.matchup.eventId,
+        courtId: schema.matchup.courtId,
+        slotIndex: schema.matchup.slotIndex,
+        duration: schema.matchup.duration,
+        bestOf: schema.matchup.bestOf,
+        teamAName: teamA.name,
+        teamALogo: teamA.logoUrl,
+        teamAUnavailableDates: teamA.unavailableDates,
+        teamAIsFarAway: teamA.isFarAway,
+        teamBName: teamB.name,
+        teamBLogo: teamB.logoUrl,
+        teamBUnavailableDates: teamB.unavailableDates,
+        teamBIsFarAway: teamB.isFarAway,
+        category: schema.category.name,
+      })
+      .from(schema.matchup)
+      .innerJoin(
+        teamA,
+        and(
+          eq(schema.matchup.teamAId, teamA.teamId),
+          eq(schema.matchup.seasonId, teamA.seasonId),
+        ),
+      )
+      .leftJoin(
+        teamB,
+        and(
+          eq(schema.matchup.teamBId, teamB.teamId),
+          eq(schema.matchup.seasonId, teamB.seasonId),
+        ),
+      )
+      .leftJoin(schema.category, eq(teamB.categoryId, schema.category.id))
+      .leftJoin(schema.scheduleEvent, eq(schema.matchup.eventId, schema.scheduleEvent.id))
+      .where(eq(schema.matchup.seasonId, seasonId))
+      .orderBy(
+        sql`(${schema.scheduleEvent.startTime} IS NULL) ASC`,
+        asc(schema.scheduleEvent.startTime),
+        sql`(${schema.matchup.slotIndex} IS NULL) ASC`,
+        asc(schema.matchup.slotIndex),
       ),
-    )
-    .innerJoin(schema.category, eq(schema.seasonTeam.categoryId, schema.category.id))
-    .where(eq(schema.matchup.seasonId, seasonId));
-
-  const teamBMap = new Map(teamBInfo.map((t) => [t.matchupId, t]));
-  const pointRows = await db
-    .select({
-      matchupId: schema.points.matchupId,
-      teamId: schema.points.teamId,
-      set: schema.points.set,
-      score: schema.points.points,
-    })
-    .from(schema.points)
-    .where(eq(schema.points.seasonId, seasonId));
+    db
+      .select({
+        matchupId: schema.points.matchupId,
+        teamId: schema.points.teamId,
+        set: schema.points.set,
+        score: schema.points.points,
+      })
+      .from(schema.points)
+      .where(eq(schema.points.seasonId, seasonId)),
+  ]);
 
   const pointRowsByMatchup = pointRows.reduce((acc, row) => {
     const existing = acc.get(row.matchupId) ?? [];
@@ -192,7 +188,8 @@ export async function getMatchupsBySeasonId(db: Database, seasonId: string) {
   }, new Map<string, typeof pointRows>());
 
   return matchups.map((m) => {
-    const teamB = teamBMap.get(m.id);
+    // Team B details are only reported when its season entry has a category.
+    const hasTeamB = m.category !== null;
     const matchupPointRows = pointRowsByMatchup.get(m.id) ?? [];
     const bySet = new Map<
       number,
@@ -238,12 +235,12 @@ export async function getMatchupsBySeasonId(db: Database, seasonId: string) {
       },
       teamB: {
         id: m.teamBId,
-        name: teamB?.teamBName ?? "",
-        logoUrl: teamB?.teamBLogo ?? "",
-        unavailableDates: teamB?.teamBUnavailableDates ?? "",
-        isFarAway: Boolean(teamB?.teamBIsFarAway),
+        name: (hasTeamB ? m.teamBName : null) ?? "",
+        logoUrl: (hasTeamB ? m.teamBLogo : null) ?? "",
+        unavailableDates: (hasTeamB ? m.teamBUnavailableDates : null) ?? "",
+        isFarAway: hasTeamB && Boolean(m.teamBIsFarAway),
       },
-      category: teamB?.category ?? "",
+      category: m.category ?? "",
       seasonId: m.seasonId,
       eventId: m.eventId,
       courtId: m.courtId,

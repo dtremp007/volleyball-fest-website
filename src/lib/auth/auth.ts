@@ -1,9 +1,17 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { admin } from "better-auth/plugins/admin";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 
 import { env } from "~/env/server";
+import { DEFAULT_USER_ROLE } from "~/lib/auth/roles";
+import {
+  canCreateUserFrom,
+  EMAIL_SIGNUP_PATH,
+  isValidInviteHeader,
+} from "~/lib/auth/signup-guard";
+import { SIGNUP_INVITE_HEADER } from "~/lib/auth/signup-invite";
 import { db } from "~/lib/db";
 
 export const auth = betterAuth({
@@ -20,8 +28,34 @@ export const auth = betterAuth({
       role: {
         type: "string",
         required: true,
-        defaultValue: "admin",
+        defaultValue: DEFAULT_USER_ROLE,
         input: false,
+      },
+    },
+  },
+
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== EMAIL_SIGNUP_PATH) return;
+      const invite = ctx.headers?.get(SIGNUP_INVITE_HEADER);
+      if (!isValidInviteHeader(invite, env.SIGNUP_INVITE_CODE)) {
+        throw new APIError("FORBIDDEN", {
+          message: "Invalid invite code. Please contact the administrator.",
+        });
+      }
+    }),
+  },
+
+  databaseHooks: {
+    user: {
+      create: {
+        // `disableSignUp` below does not cover ID-token sign-in, where clients can
+        // pass `requestSignUp`, so new accounts are also gated here.
+        before: async (_user, ctx) => {
+          if (!canCreateUserFrom(ctx?.path)) {
+            throw new APIError("FORBIDDEN", { message: "signup disabled" });
+          }
+        },
       },
     },
   },
@@ -29,29 +63,27 @@ export const auth = betterAuth({
   // https://www.better-auth.com/docs/integrations/tanstack#usage-tips
   plugins: [
     admin({
-      defaultRole: "admin",
+      defaultRole: DEFAULT_USER_ROLE,
       adminRoles: ["admin"],
     }),
     tanstackStartCookies(),
   ],
 
-  // https://www.better-auth.com/docs/concepts/session-management#session-caching
-  session: {
-    cookieCache: {
-      enabled: true,
-      maxAge: 5 * 60, // 5 minutes
-    },
-  },
+  // Leave `session.cookieCache` off: the admin plugin's endpoints would trust the
+  // cached role, so a demoted admin could promote themselves back.
 
+  // Existing users only; accounts are created by invite or by an admin.
   // https://www.better-auth.com/docs/concepts/oauth
   socialProviders: {
     github: {
       clientId: env.GITHUB_CLIENT_ID!,
       clientSecret: env.GITHUB_CLIENT_SECRET!,
+      disableSignUp: true,
     },
     google: {
       clientId: env.GOOGLE_CLIENT_ID!,
       clientSecret: env.GOOGLE_CLIENT_SECRET!,
+      disableSignUp: true,
     },
   },
 

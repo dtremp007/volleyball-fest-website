@@ -19,6 +19,8 @@ import {
   updateSeasonSchema,
 } from "~/validators/season.validators";
 
+type Season = Awaited<ReturnType<typeof getSeasonById>>;
+
 // Valid state transitions: defines which states can transition to which
 const validStateTransitions: Record<string, string[]> = {
   draft: ["signup_open"],
@@ -42,8 +44,9 @@ export const seasonRouter = {
   getById: protectedProcedure
     .use(permix.checkMiddleware("season.read"))
     .input(z.object({ id: z.string() }))
-    .query(async ({ input }) => {
-      return await getSeasonById(db, input.id);
+    .query(async ({ input }): Promise<Season | null> => {
+      // Query data can't be undefined; null lets the season layout redirect.
+      return (await getSeasonById(db, input.id)) ?? null;
     }),
 
   getByState: publicProcedure

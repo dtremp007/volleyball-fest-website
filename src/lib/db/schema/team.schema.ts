@@ -1,6 +1,7 @@
 import { relations } from "drizzle-orm";
 import {
   foreignKey,
+  index,
   integer,
   primaryKey,
   sqliteTable,
@@ -100,6 +101,7 @@ export const player = sqliteTable(
       columns: [t.seasonId, t.teamId],
       foreignColumns: [seasonTeam.seasonId, seasonTeam.teamId],
     }).onDelete("cascade"),
+    index("player_seasonId_teamId_idx").on(t.seasonId, t.teamId),
   ],
 );
 
@@ -123,7 +125,10 @@ export const points = sqliteTable(
     set: integer("set").notNull().default(1),
     points: integer("points").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.matchupId, t.teamId, t.set] })],
+  (t) => [
+    primaryKey({ columns: [t.matchupId, t.teamId, t.set] }),
+    index("points_seasonId_idx").on(t.seasonId),
+  ],
 );
 
 // Relations

@@ -107,6 +107,9 @@ function EquipoDetailPage() {
                 <img
                   src={team.logoUrl}
                   alt={team.name}
+                  width={96}
+                  height={96}
+                  decoding="async"
                   className="size-full object-cover"
                 />
               ) : (

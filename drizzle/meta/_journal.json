@@ -120,6 +120,20 @@
       "when": 1795392000000,
       "tag": "0016_playoff_play_in_best_of_three",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798762116973,
+      "tag": "0017_default_role_scorekeeper",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798762122599,
+      "tag": "0018_league_table_indexes",
+      "breakpoints": true
     }
   ]
 }

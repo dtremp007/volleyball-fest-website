@@ -11,6 +11,7 @@ import {
   getPublicSchedule,
 } from "~/lib/db/queries/schedule";
 import * as schema from "~/lib/db/schema";
+import { getLeagueToday } from "~/lib/league-time";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
 import {
   getDatePart,
@@ -117,13 +118,6 @@ export type PublicTeamGame = {
   /** Sets 1–2 won/lost, counted like the standings; null until both sets are complete. */
   result: { setsWon: number; setsLost: number } | null;
 };
-
-const LEAGUE_TIME_ZONE = "America/Chihuahua";
-
-function getLeagueToday() {
-  // en-CA formats as YYYY-MM-DD, matching the stored event dates.
-  return new Date().toLocaleDateString("en-CA", { timeZone: LEAGUE_TIME_ZONE });
-}
 
 function getGameTime(
   eventDate: string,

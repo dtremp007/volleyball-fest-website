@@ -33,6 +33,7 @@ import type { PlayoffFormat } from "~/lib/db/schema";
 import { assertPermission } from "~/lib/permix/assert";
 import { layoutPlayoffGraph } from "~/lib/playoffs/graph-layout";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
 import { cn } from "~/lib/utils";
 import { useTRPC } from "~/trpc/react";
 
@@ -40,6 +41,15 @@ export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/playoff
   component: PlayoffsPage,
   beforeLoad: ({ context }) => {
     assertPermission(context.permix, "playoff.read");
+  },
+  loader: async ({ params, context }) => {
+    await loadCachedFirst(
+      context.queryClient,
+      context.trpc.playoff.getSeasonGraphs.queryOptions(
+        { seasonId: params.seasonId },
+        { staleTime: 0 },
+      ),
+    );
   },
 });
 

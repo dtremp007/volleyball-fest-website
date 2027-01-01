@@ -1,12 +1,15 @@
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { addDays, isWithinInterval, startOfDay, subDays } from "date-fns";
 import z from "zod";
 
 import { EventMatchupsScoreTable } from "~/components/schedule/event-matchups-score-table";
 import { Label } from "~/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "~/components/ui/native-select";
 import { assertPermission } from "~/lib/permix/assert";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
+import { selectScorecardEvent } from "~/lib/schedule/scorecard-event";
 import { formatEventDateForDisplay } from "~/lib/schedule/slot-times";
+import { useTRPC } from "~/trpc/react";
 
 function formatEventDate(event: { date: string }) {
   return formatEventDateForDisplay(event.date).toLocaleDateString("en-US", {
@@ -26,41 +29,36 @@ export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/scoreca
   }),
   loaderDeps: ({ search }) => ({ eventId: search.eventId }),
   loader: async ({ context, deps, params }) => {
-    const schedule = await context.queryClient.fetchQuery(
+    const schedule = await loadCachedFirst(
+      context.queryClient,
       context.trpc.matchup.getPublicSchedule.queryOptions({
         seasonId: params.seasonId,
         upcomingOnly: false,
       }),
     );
 
-    const today = startOfDay(new Date());
-    const range = { start: subDays(today, 2), end: addDays(today, 2) };
-    const eventWithin2Days = schedule.find((e) => {
-      const eventDate = startOfDay(formatEventDateForDisplay(e.date));
-      return isWithinInterval(eventDate, range);
-    });
-
-    const defaultEventId = eventWithin2Days?.id ?? null;
-    const selectedEventId = schedule.some((event) => event.id === deps.eventId)
-      ? deps.eventId!
-      : defaultEventId;
+    const { selectedEventId } = selectScorecardEvent(schedule, deps.eventId);
 
     if (selectedEventId) {
-      await context.queryClient.fetchQuery(
+      await loadCachedFirst(
+        context.queryClient,
         context.trpc.matchup.getEventMatchupsForScoring.queryOptions({
           eventId: selectedEventId,
         }),
       );
     }
-
-    return { defaultEventId, schedule, selectedEventId };
   },
 });
 
 function ScorecardPage() {
   const navigate = Route.useNavigate();
   const { eventId } = Route.useSearch();
-  const { defaultEventId, schedule, selectedEventId } = Route.useLoaderData();
+  const { seasonId } = Route.useParams();
+  const trpc = useTRPC();
+  const { data: schedule } = useSuspenseQuery(
+    trpc.matchup.getPublicSchedule.queryOptions({ seasonId, upcomingOnly: false }),
+  );
+  const { defaultEventId, selectedEventId } = selectScorecardEvent(schedule, eventId);
 
   const defaultEvent = schedule.find(
     (scheduledEvent) => scheduledEvent.id === defaultEventId,

@@ -86,6 +86,8 @@ export function Footer() {
                     width="24"
                     src={`https://cdn.simpleicons.org/${social.icon}/white`}
                     alt={social.name}
+                    loading="lazy"
+                    decoding="async"
                   />
                 </a>
               ))}

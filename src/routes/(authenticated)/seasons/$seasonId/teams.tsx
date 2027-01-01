@@ -10,17 +10,28 @@ import {
 } from "~/components/tables/teams";
 import { Skeleton } from "~/components/ui/skeleton";
 import { assertPermission } from "~/lib/permix/assert";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
 
 export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/teams")({
   component: TeamsPage,
-  beforeLoad: ({ context }) => {
-    assertPermission(context.permix, "team.read");
-  },
   validateSearch: z.object({
     categoryId: z.string().optional(),
     teamId: z.string().optional(),
     hasPaid: z.enum(["paid", "unpaid"]).optional(),
   }),
+  beforeLoad: ({ context }) => {
+    assertPermission(context.permix, "team.read");
+  },
+  loader: async ({ params, context }) => {
+    const { queryClient, trpc } = context;
+    await Promise.all([
+      loadCachedFirst(queryClient, trpc.category.getAll.queryOptions()),
+      loadCachedFirst(
+        queryClient,
+        trpc.team.list.queryOptions({ seasonId: params.seasonId }),
+      ),
+    ]);
+  },
 });
 
 function TabsSkeleton() {
