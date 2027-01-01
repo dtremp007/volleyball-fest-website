@@ -49,7 +49,6 @@ import {
 } from "~/validators/scheduling.validators";
 
 type CandidateEffort = "low" | "medium" | "high";
-type PendingGenerateAction = "schedule" | "candidates";
 
 export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/generate")({
   component: GeneratePage,
@@ -159,7 +158,7 @@ function GeneratePage() {
     editedPresetId === undefined ? (activePreset?.id ?? null) : editedPresetId;
   const [editedWeights, setEditedWeights] = useState<SchedulingWeights | null>(null);
   const weights = editedWeights ?? activePreset?.weights ?? DEFAULT_SCHEDULING_WEIGHTS;
-  const [pendingAction, setPendingAction] = useState<PendingGenerateAction | null>(null);
+  const [confirmingOverwrite, setConfirmingOverwrite] = useState(false);
 
   const hasExistingSchedule = events.length > 0;
 
@@ -246,14 +245,9 @@ function GeneratePage() {
       });
 
       queryClient.setQueryData(trpc.scheduleDraft.list.queryKey({ seasonId }), result);
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: trpc.scheduleDraft.list.queryKey({ seasonId }),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: trpc.matchup.getBySeasonId.queryKey({ seasonId }),
-        }),
-      ]);
+      await queryClient.invalidateQueries({
+        queryKey: trpc.scheduleDraft.list.queryKey({ seasonId }),
+      });
 
       toast.success(
         `Generated ${result.length} candidates. Lower quality score is better.`,
@@ -277,32 +271,15 @@ function GeneratePage() {
       return;
     }
     if (hasExistingSchedule) {
-      setPendingAction("schedule");
+      setConfirmingOverwrite(true);
       return;
     }
     void runGenerateSchedule();
   };
 
-  const handleGenerateCandidates = () => {
-    if (selectedDates.length === 0) {
-      toast.error("Please select at least one date");
-      return;
-    }
-    if (hasExistingSchedule) {
-      setPendingAction("candidates");
-      return;
-    }
-    void runGenerateCandidates();
-  };
-
   const handleConfirmOverwrite = () => {
-    const action = pendingAction;
-    setPendingAction(null);
-    if (action === "schedule") {
-      void runGenerateSchedule();
-    } else if (action === "candidates") {
-      void runGenerateCandidates();
-    }
+    setConfirmingOverwrite(false);
+    void runGenerateSchedule();
   };
 
   return (
@@ -533,7 +510,7 @@ function GeneratePage() {
                 </NativeSelect>
               </div>
               <Button
-                onClick={handleGenerateCandidates}
+                onClick={() => void runGenerateCandidates()}
                 disabled={selectedDatesCount === 0 || isGenerating || isLockedByScores}
                 className="w-full"
                 size="lg"
@@ -572,23 +549,22 @@ function GeneratePage() {
       </div>
 
       <div ref={candidatesSectionRef}>
+        {drafts.length > 0 && hasExistingSchedule ? (
+          <p className="text-muted-foreground mt-8 text-sm">
+            Your current schedule stays as it is until you apply a candidate. Applying one
+            replaces the current game nights and matchup placements.
+          </p>
+        ) : null}
         <CandidateCompare
           seasonId={seasonId}
           candidates={drafts}
-          events={events}
+          events={drafts[0]?.events ?? events}
           categories={categories}
           gamesPerEvening={SATURDAY_SCHEDULE_TEMPLATE.gamesPerEvening}
         />
       </div>
 
-      <AlertDialog
-        open={pendingAction !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingAction(null);
-          }
-        }}
-      >
+      <AlertDialog open={confirmingOverwrite} onOpenChange={setConfirmingOverwrite}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Overwrite existing schedule?</AlertDialogTitle>
@@ -601,9 +577,7 @@ function GeneratePage() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={handleConfirmOverwrite}>
-              {pendingAction === "candidates"
-                ? "Overwrite and generate candidates"
-                : "Overwrite and generate schedule"}
+              Overwrite and generate schedule
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

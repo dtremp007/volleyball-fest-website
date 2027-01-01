@@ -1,5 +1,5 @@
-import { startOfDay, subDays } from "date-fns";
-import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import { format, startOfDay, subDays } from "date-fns";
+import { and, asc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { alias } from "drizzle-orm/sqlite-core";
 import { v4 as uuidv4 } from "uuid";
@@ -12,8 +12,10 @@ import {
   resolveStoredGamesPerTeam,
 } from "~/lib/schedule/games-per-team";
 import { generatePairsForGamesPerTeam } from "~/lib/schedule/round-robin";
+import { combineDateAndTime } from "~/lib/schedule/slot-times";
 import {
   buildGamesPerEveningByEventId,
+  getScheduleTemplateForDate,
   SATURDAY_SCHEDULE_TEMPLATE,
 } from "~/lib/schedule/weekday-templates";
 import { solveSchedule, type SolveScheduleInput } from "~/lib/scheduling/solver";
@@ -92,29 +94,16 @@ export async function getEventsBySeasonId(db: Database, seasonId: string) {
     .orderBy(asc(schema.scheduleEvent.startTime));
 }
 
-export async function createEvent(
-  db: Database,
-  params: { name: string; date: string; seasonId: string },
-) {
-  const id = uuidv4();
-  await db.insert(schema.scheduleEvent).values({
-    id,
-    name: params.name,
-    startTime: params.date,
-    seasonId: params.seasonId,
-  });
-  return { id, ...params };
-}
+export type PlannedScheduleEvent = { id: string; name: string; date: string };
 
-export async function deleteEvent(db: Database, id: string) {
-  // First unschedule all matchups for this event
-  await db
-    .update(schema.matchup)
-    .set({ eventId: null, courtId: null, slotIndex: null })
-    .where(eq(schema.matchup.eventId, id));
-
-  // Then delete the event
-  await db.delete(schema.scheduleEvent).where(eq(schema.scheduleEvent.id, id));
+/** Build game nights for dates without saving them. Throws on invalid dates. */
+export function planEventsForDates(dates: string[]): PlannedScheduleEvent[] {
+  const uniqueDates = [...new Set(dates.map((date) => date.trim()).filter(Boolean))];
+  return uniqueDates.map((date) => ({
+    id: uuidv4(),
+    name: format(new Date(`${date}T12:00:00`), "MMM d, yyyy"),
+    date: combineDateAndTime(date, getScheduleTemplateForDate(date).startTime),
+  }));
 }
 
 // ============== Matchups ==============
@@ -360,7 +349,13 @@ export async function saveSetScore(
     });
 }
 
-export async function generateMatchupsForSeason(db: Database, seasonId: string) {
+export type PlannedMatchup = { id: string; teamAId: string; teamBId: string };
+
+/** Build a season's round-robin matchups without saving them. */
+async function buildMatchupsForSeason(
+  db: Database,
+  seasonId: string,
+): Promise<PlannedMatchup[]> {
   // Get all teams for this season with their group assignments
   const teams = await db
     .select({
@@ -396,12 +391,7 @@ export async function generateMatchupsForSeason(db: Database, seasonId: string) 
   );
 
   // Generate k-regular matchups for each category-group combination
-  const matchupsToInsert: {
-    id: string;
-    teamAId: string;
-    teamBId: string;
-    seasonId: string;
-  }[] = [];
+  const plannedMatchups: PlannedMatchup[] = [];
 
   for (const categoryGroups of Object.values(teamsByCategoryAndGroup)) {
     for (const groupTeams of Object.values(categoryGroups)) {
@@ -417,21 +407,45 @@ export async function generateMatchupsForSeason(db: Database, seasonId: string) 
         groupTeams.map((team) => team.id),
         gamesPerTeam,
       )) {
-        matchupsToInsert.push({
+        plannedMatchups.push({
           id: uuidv4(),
           teamAId: pair.teamAId,
           teamBId: pair.teamBId,
-          seasonId,
         });
       }
     }
   }
 
-  if (matchupsToInsert.length > 0) {
-    await db.insert(schema.matchup).values(matchupsToInsert);
-  }
+  return plannedMatchups;
+}
 
-  return matchupsToInsert.length;
+export async function generateMatchupsForSeason(db: Database, seasonId: string) {
+  const planned = await buildMatchupsForSeason(db, seasonId);
+  if (planned.length > 0) {
+    await db
+      .insert(schema.matchup)
+      .values(planned.map((matchup) => ({ ...matchup, seasonId })));
+  }
+  return planned.length;
+}
+
+/**
+ * The season's saved matchups, or freshly planned (unsaved) ones when it has none.
+ * `newMatchups` is what a commit still has to insert.
+ */
+export async function getOrPlanSeasonMatchups(db: Database, seasonId: string) {
+  const saved: PlannedMatchup[] = await db
+    .select({
+      id: schema.matchup.id,
+      teamAId: schema.matchup.teamAId,
+      teamBId: schema.matchup.teamBId,
+    })
+    .from(schema.matchup)
+    .where(eq(schema.matchup.seasonId, seasonId));
+  if (saved.length > 0) return { matchups: saved, newMatchups: [] };
+
+  const planned = await buildMatchupsForSeason(db, seasonId);
+  return { matchups: planned, newMatchups: planned };
 }
 
 export async function hasMatchupsForSeason(db: Database, seasonId: string) {
@@ -466,21 +480,25 @@ export async function assertSeasonHasNoScores(db: Database, seasonId: string) {
   if (scored) throw new SeasonHasScoresError();
 }
 
-export async function deleteMatchupsForSeason(db: Database, seasonId: string) {
+/** Replace every matchup in the season in one atomic batch. */
+export async function regenerateMatchupsForSeason(db: Database, seasonId: string) {
   await assertSeasonHasNoScores(db, seasonId);
-  await db.delete(schema.matchup).where(eq(schema.matchup.seasonId, seasonId));
-}
-
-export async function clearMatchupPlacementsForSeason(db: Database, seasonId: string) {
-  await assertSeasonHasNoScores(db, seasonId);
-  await db
-    .update(schema.matchup)
-    .set({
-      eventId: null,
-      courtId: null,
-      slotIndex: null,
-    })
+  const planned = await buildMatchupsForSeason(db, seasonId);
+  const deleteExisting = db
+    .delete(schema.matchup)
     .where(eq(schema.matchup.seasonId, seasonId));
+
+  if (planned.length === 0) {
+    await deleteExisting;
+  } else {
+    await db.batch([
+      deleteExisting,
+      db
+        .insert(schema.matchup)
+        .values(planned.map((matchup) => ({ ...matchup, seasonId }))),
+    ]);
+  }
+  return planned.length;
 }
 
 async function buildConstraintValidationContext(
@@ -538,44 +556,32 @@ async function buildConstraintValidationContext(
 }
 
 /**
- * Load matchups, ordered events, and constraint context for the pure solver.
- * Does not persist placements. Returns null when there are no matchups or events.
+ * Load constraints around the given matchups and events for the pure solver. Both may
+ * be unsaved plans, so nothing has to be written before solving.
+ * Returns null when there are no matchups or events.
  */
 export async function loadSolveScheduleContext(
   db: Database,
   seasonId: string,
-  eventIds: string[],
+  plan: {
+    matchups: PlannedMatchup[];
+    events: Array<{ id: string; date: string }>;
+  },
   weights?: Partial<SchedulingWeights> | SchedulingWeights,
 ): Promise<SolveScheduleInput | null> {
   const resolvedWeights = resolveSchedulingWeights(weights);
-  const allSeasonMatchups = await db
-    .select({
-      id: schema.matchup.id,
-      teamAId: schema.matchup.teamAId,
-      teamBId: schema.matchup.teamBId,
-    })
-    .from(schema.matchup)
-    .where(eq(schema.matchup.seasonId, seasonId));
+  const { matchups: seasonMatchups, events } = plan;
 
-  if (allSeasonMatchups.length === 0 || eventIds.length === 0) {
+  if (seasonMatchups.length === 0 || events.length === 0) {
     return null;
   }
 
-  const events = await db
-    .select({
-      id: schema.scheduleEvent.id,
-      date: schema.scheduleEvent.startTime,
-    })
-    .from(schema.scheduleEvent)
-    .where(eq(schema.scheduleEvent.seasonId, seasonId));
-
-  const eventDates = events.filter((event) => eventIds.includes(event.id));
-  const orderedEventIds = eventDates
+  const orderedEventIds = events
     .slice()
     .sort((a, b) => normalizeDateOnly(a.date).localeCompare(normalizeDateOnly(b.date)))
     .map((event) => event.id);
   const teamIds = Array.from(
-    new Set(allSeasonMatchups.flatMap((matchup) => [matchup.teamAId, matchup.teamBId])),
+    new Set(seasonMatchups.flatMap((matchup) => [matchup.teamAId, matchup.teamBId])),
   );
   const validationContext = await buildConstraintValidationContext(db, {
     seasonId,
@@ -597,7 +603,7 @@ export async function loadSolveScheduleContext(
       ),
     );
   const teamCategoryById = new Map(teamRows.map((row) => [row.id, row.categoryId]));
-  const matchups = allSeasonMatchups.map((matchup) => ({
+  const matchups = seasonMatchups.map((matchup) => ({
     id: matchup.id,
     teamAId: matchup.teamAId,
     teamBId: matchup.teamBId,
@@ -609,7 +615,7 @@ export async function loadSolveScheduleContext(
 
   const scheduleConfig = await getScheduleConfig(db, seasonId);
   const categories = await getCategories(db);
-  const gamesPerEveningByEventId = buildGamesPerEveningByEventId(eventDates);
+  const gamesPerEveningByEventId = buildGamesPerEveningByEventId(events);
   const slotCounts = Object.values(gamesPerEveningByEventId);
   const gamesPerEvening =
     slotCounts.length > 0
@@ -628,52 +634,147 @@ export async function loadSolveScheduleContext(
 }
 
 /**
- * Auto-schedule matchups across events and courts.
- * Loads season data, runs the pure solver, then persists placements.
+ * Replace a season's placements in one atomic batch. When `events` is given it also
+ * becomes the season's full list of game nights; omit it to keep the saved ones.
  */
+export async function commitSchedule(
+  db: Database,
+  params: {
+    seasonId: string;
+    newMatchups?: PlannedMatchup[];
+    events?: PlannedScheduleEvent[];
+    placements: Array<{
+      id: string;
+      eventId: string;
+      courtId: string;
+      slotIndex: number;
+    }>;
+  },
+) {
+  const { seasonId, newMatchups = [], events, placements } = params;
+  // Solving takes seconds, so a score may have come in since the caller's check.
+  await assertSeasonHasNoScores(db, seasonId);
+
+  const statements: BatchItem<"sqlite">[] = [];
+
+  if (newMatchups.length > 0) {
+    statements.push(
+      db
+        .insert(schema.matchup)
+        .values(newMatchups.map((matchup) => ({ ...matchup, seasonId }))),
+    );
+  }
+
+  if (events) {
+    const eventIds = events.map((event) => event.id);
+    statements.push(
+      db
+        .delete(schema.scheduleEvent)
+        .where(
+          and(
+            eq(schema.scheduleEvent.seasonId, seasonId),
+            notInArray(schema.scheduleEvent.id, eventIds),
+          ),
+        ),
+    );
+    for (const event of events) {
+      const values = { name: event.name, startTime: event.date };
+      statements.push(
+        db
+          .insert(schema.scheduleEvent)
+          .values({ id: event.id, seasonId, ...values })
+          .onConflictDoUpdate({ target: schema.scheduleEvent.id, set: values }),
+      );
+    }
+  }
+
+  for (const placement of placements) {
+    statements.push(
+      db
+        .update(schema.matchup)
+        .set({
+          eventId: placement.eventId,
+          courtId: placement.courtId,
+          slotIndex: placement.slotIndex,
+        })
+        .where(
+          and(eq(schema.matchup.id, placement.id), eq(schema.matchup.seasonId, seasonId)),
+        ),
+    );
+  }
+
+  await db.batch([
+    db
+      .update(schema.matchup)
+      .set({ eventId: null, courtId: null, slotIndex: null })
+      .where(eq(schema.matchup.seasonId, seasonId)),
+    ...statements,
+  ]);
+}
+
+/** Re-place the season's matchups across its saved game nights. */
 export async function autoScheduleMatchups(
   db: Database,
   seasonId: string,
-  eventIds: string[],
   weights?: Partial<SchedulingWeights> | SchedulingWeights,
 ) {
   await assertSeasonHasNoScores(db, seasonId);
-  const input = await loadSolveScheduleContext(db, seasonId, eventIds, weights);
-
+  const [events, { matchups, newMatchups }] = await Promise.all([
+    getEventsBySeasonId(db, seasonId),
+    getOrPlanSeasonMatchups(db, seasonId),
+  ]);
+  const input = await loadSolveScheduleContext(
+    db,
+    seasonId,
+    { matchups, events },
+    weights,
+  );
   if (!input) {
-    const remaining = await db
-      .select({ id: schema.matchup.id })
-      .from(schema.matchup)
-      .where(eq(schema.matchup.seasonId, seasonId));
-    return { scheduledCount: 0, unscheduledCount: remaining.length };
+    return { scheduledCount: 0, unscheduledCount: matchups.length };
   }
 
   const result = solveSchedule(input);
-
-  await db
-    .update(schema.matchup)
-    .set({
-      eventId: null,
-      courtId: null,
-      slotIndex: null,
-    })
-    .where(eq(schema.matchup.seasonId, seasonId));
-
-  for (const placement of result.placements) {
-    await db
-      .update(schema.matchup)
-      .set({
-        eventId: placement.eventId,
-        courtId: placement.courtId,
-        slotIndex: placement.slotIndex,
-      })
-      .where(eq(schema.matchup.id, placement.id));
-  }
+  await commitSchedule(db, { seasonId, newMatchups, placements: result.placements });
 
   return {
     scheduledCount: result.placements.length,
     unscheduledCount: result.unscheduledMatchupIds.length,
     metrics: result.metrics,
+  };
+}
+
+/**
+ * Replace the season's game nights with the given dates and schedule every matchup.
+ * The saved schedule is untouched until solving succeeds.
+ */
+export async function generateScheduleForDates(
+  db: Database,
+  params: { seasonId: string; dates: string[]; weights?: SchedulingWeights },
+) {
+  const { seasonId, weights } = params;
+  await assertSeasonHasNoScores(db, seasonId);
+
+  const events = planEventsForDates(params.dates);
+  if (events.length === 0) {
+    throw new Error("At least one valid date is required");
+  }
+
+  const { matchups, newMatchups } = await getOrPlanSeasonMatchups(db, seasonId);
+  const input = await loadSolveScheduleContext(
+    db,
+    seasonId,
+    { matchups, events },
+    weights,
+  );
+  const result = input ? solveSchedule(input) : null;
+  const placements = result?.placements ?? [];
+
+  await commitSchedule(db, { seasonId, newMatchups, events, placements });
+
+  return {
+    eventIds: events.map((event) => event.id),
+    scheduledCount: placements.length,
+    unscheduledCount: result?.unscheduledMatchupIds.length ?? 0,
   };
 }
 
@@ -869,25 +970,20 @@ export async function configureCategoryGroupsAndGenerateMatchups(
     if (scored.length > 0) {
       throw new CategoryHasScoresError();
     }
-
-    await db.delete(schema.matchup).where(inArray(schema.matchup.id, existingMatchupIds));
   }
 
-  await db
-    .update(schema.seasonTeam)
-    .set({ groupId: null })
-    .where(
-      and(
-        eq(schema.seasonTeam.seasonId, seasonId),
-        eq(schema.seasonTeam.categoryId, categoryId),
+  const statements: BatchItem<"sqlite">[] = [
+    db
+      .delete(schema.group)
+      .where(
+        and(eq(schema.group.seasonId, seasonId), eq(schema.group.categoryId, categoryId)),
       ),
+  ];
+  if (existingMatchupIds.length > 0) {
+    statements.push(
+      db.delete(schema.matchup).where(inArray(schema.matchup.id, existingMatchupIds)),
     );
-
-  await db
-    .delete(schema.group)
-    .where(
-      and(eq(schema.group.seasonId, seasonId), eq(schema.group.categoryId, categoryId)),
-    );
+  }
 
   const matchupsToInsert: Array<{
     id: string;
@@ -902,24 +998,28 @@ export async function configureCategoryGroupsAndGenerateMatchups(
       groupConfig.gamesPerTeam,
     );
     const groupId = uuidv4();
-    await db.insert(schema.group).values({
-      id: groupId,
-      name: groupConfig.name,
-      seasonId,
-      categoryId,
-      gamesPerTeam,
-    });
+    statements.push(
+      db.insert(schema.group).values({
+        id: groupId,
+        name: groupConfig.name,
+        seasonId,
+        categoryId,
+        gamesPerTeam,
+      }),
+    );
 
-    for (const teamId of groupConfig.teamIds) {
-      await db
-        .update(schema.seasonTeam)
-        .set({ groupId })
-        .where(
-          and(
-            eq(schema.seasonTeam.seasonId, seasonId),
-            eq(schema.seasonTeam.teamId, teamId),
+    if (groupConfig.teamIds.length > 0) {
+      statements.push(
+        db
+          .update(schema.seasonTeam)
+          .set({ groupId })
+          .where(
+            and(
+              eq(schema.seasonTeam.seasonId, seasonId),
+              inArray(schema.seasonTeam.teamId, groupConfig.teamIds),
+            ),
           ),
-        );
+      );
     }
 
     if (groupConfig.teamIds.length >= 2) {
@@ -938,8 +1038,22 @@ export async function configureCategoryGroupsAndGenerateMatchups(
   }
 
   if (matchupsToInsert.length > 0) {
-    await db.insert(schema.matchup).values(matchupsToInsert);
+    statements.push(db.insert(schema.matchup).values(matchupsToInsert));
   }
+
+  // One atomic batch: a failure can't leave the category without groups or matchups.
+  await db.batch([
+    db
+      .update(schema.seasonTeam)
+      .set({ groupId: null })
+      .where(
+        and(
+          eq(schema.seasonTeam.seasonId, seasonId),
+          eq(schema.seasonTeam.categoryId, categoryId),
+        ),
+      ),
+    ...statements,
+  ]);
 
   return { matchupsGenerated: matchupsToInsert.length };
 }
