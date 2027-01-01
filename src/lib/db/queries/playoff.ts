@@ -6,10 +6,13 @@ import type { Database } from "~/lib/db";
 import { getCategories, getCategoryById } from "~/lib/db/queries/category";
 import {
   getStandingsBySeasonId,
+  InvalidMatchupTeamError,
+  MatchupNotFoundError,
   type EventWithMatchups,
   type TeamStanding,
 } from "~/lib/db/queries/schedule";
 import * as schema from "~/lib/db/schema";
+import { getEnglishMatchupLabel } from "~/lib/playoffs/round-labels";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
 import { combineDateAndTime, getDatePart, getTimePart } from "~/lib/schedule/slot-times";
 import type { PlayoffFormat } from "../schema/team.schema";
@@ -320,6 +323,18 @@ export async function autoSchedulePlayoffMatchups(db: Database, seasonId: string
   const courtSlotCounts = new Map<string, number>();
   const scheduledMatchupIds = new Set<string>();
   const courts = ["A", "B"] as const;
+  const statements: BatchItem<"sqlite">[] = [];
+  const place = (
+    matchupId: string,
+    placement: { eventId: string; courtId: string; slotIndex: number },
+  ) => {
+    statements.push(
+      db
+        .update(schema.playoffMatchup)
+        .set(placement)
+        .where(eq(schema.playoffMatchup.id, matchupId)),
+    );
+  };
   const lastEventIndex = orderedEvents.length - 1;
   const lastEvent = orderedEvents[lastEventIndex];
 
@@ -333,14 +348,7 @@ export async function autoSchedulePlayoffMatchups(db: Database, seasonId: string
       const countKey = `${lastEvent.id}:B`;
       const slotIndex = courtSlotCounts.get(countKey) ?? 0;
 
-      await db
-        .update(schema.playoffMatchup)
-        .set({
-          eventId: lastEvent.id,
-          courtId: "B",
-          slotIndex,
-        })
-        .where(eq(schema.playoffMatchup.id, matchup.id));
+      place(matchup.id, { eventId: lastEvent.id, courtId: "B", slotIndex });
 
       courtSlotCounts.set(countKey, slotIndex + 1);
       eventIndexByMatchupId.set(matchup.id, lastEventIndex);
@@ -386,19 +394,16 @@ export async function autoSchedulePlayoffMatchups(db: Database, seasonId: string
     const event = orderedEvents[eventIndex];
     if (!event) continue;
 
-    await db
-      .update(schema.playoffMatchup)
-      .set({
-        eventId: event.id,
-        courtId,
-        slotIndex,
-      })
-      .where(eq(schema.playoffMatchup.id, matchup.id));
+    place(matchup.id, { eventId: event.id, courtId, slotIndex });
 
     courtSlotCounts.set(countKey, slotIndex + 1);
     eventIndexByMatchupId.set(matchup.id, eventIndex);
     scheduledMatchupIds.add(matchup.id);
   }
+
+  // Every placement is computed before anything is written, then saved atomically.
+  const [first, ...rest] = statements;
+  if (first) await db.batch([first, ...rest]);
 
   const scheduledCount = scheduledMatchupIds.size;
   return {
@@ -884,20 +889,66 @@ export async function getPlayoffEventsWithMatchupsBySeasonId(
   });
 }
 
+export class PlayoffDownstreamScoresError extends Error {
+  constructor(readonly matchupLabels: string[]) {
+    super(
+      `This score would change who advances, but later games already have scores: ${matchupLabels.join(", ")}.`,
+    );
+    this.name = "PlayoffDownstreamScoresError";
+  }
+}
+
+type SavePlayoffSetScoreParams = {
+  seasonId: string;
+  matchupId: string;
+  teamId: string;
+  set: number;
+  /** `null` removes the score, taking back any advancement it earned. */
+  points: number | null;
+  /** Clear the scores of later games that depend on a replaced team. */
+  forceOverwrite?: boolean;
+};
+
+const BUSY_RETRY_DELAYS_MS = [25, 50, 100, 200, 400];
+
+function isDatabaseBusy(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    ("code" in error && String(error.code).startsWith("SQLITE_BUSY")) ||
+    isDatabaseBusy(error.cause)
+  );
+}
+
+/**
+ * Save or clear one set score and advance teams through the bracket, all or nothing.
+ *
+ * This is a write transaction rather than a batch: who advances depends on the points
+ * already saved, and both teams' scores are often submitted at the same moment. Reading
+ * outside the write lock would let the two requests miss each other's points.
+ */
 export async function savePlayoffSetScore(
   db: Database,
-  params: {
-    seasonId: string;
-    matchupId: string;
-    teamId: string;
-    set: number;
-    points: number;
-  },
+  params: SavePlayoffSetScoreParams,
 ) {
-  const [matchupRow] = await db
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await db.transaction((tx) => applyPlayoffSetScore(tx, params));
+      return;
+    } catch (error) {
+      const delay = BUSY_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !isDatabaseBusy(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay * (0.5 + Math.random())));
+    }
+  }
+}
+
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+async function applyPlayoffSetScore(tx: Transaction, params: SavePlayoffSetScoreParams) {
+  const [matchupRow] = await tx
     .select({
-      id: schema.playoffMatchup.id,
       seasonId: schema.playoffMatchup.seasonId,
+      categoryId: schema.playoffMatchup.categoryId,
       bestOf: schema.playoffMatchup.bestOf,
     })
     .from(schema.playoffMatchup)
@@ -905,74 +956,21 @@ export async function savePlayoffSetScore(
     .limit(1);
 
   if (!matchupRow || matchupRow.seasonId !== params.seasonId) {
-    throw new Error("Playoff matchup not found");
+    throw new MatchupNotFoundError("Playoff matchup not found.");
   }
 
-  const teams = await db
+  const inBracket = and(
+    eq(schema.playoffMatchup.seasonId, params.seasonId),
+    eq(schema.playoffMatchup.categoryId, matchupRow.categoryId),
+  );
+
+  const slots = await tx
     .select({
       id: schema.playoffMatchupTeam.id,
+      matchupId: schema.playoffMatchupTeam.matchupId,
+      matchupLabel: schema.playoffMatchup.label,
       teamId: schema.playoffMatchupTeam.teamId,
-    })
-    .from(schema.playoffMatchupTeam)
-    .where(eq(schema.playoffMatchupTeam.matchupId, params.matchupId));
-
-  if (!teams.some((team) => team.teamId === params.teamId)) {
-    throw new Error("Invalid playoff team");
-  }
-
-  await db
-    .insert(schema.playoffPoint)
-    .values({
-      matchupId: params.matchupId,
-      seasonId: params.seasonId,
-      teamId: params.teamId,
-      set: params.set,
-      points: params.points,
-    })
-    .onConflictDoUpdate({
-      target: [
-        schema.playoffPoint.matchupId,
-        schema.playoffPoint.teamId,
-        schema.playoffPoint.set,
-      ],
-      set: { points: params.points },
-    });
-
-  await updateDependentPlayoffSlots(db, {
-    seasonId: params.seasonId,
-    matchupId: params.matchupId,
-    bestOf: matchupRow.bestOf,
-    teams,
-  });
-}
-
-async function updateDependentPlayoffSlots(
-  db: Database,
-  params: {
-    seasonId: string;
-    matchupId: string;
-    bestOf: number;
-    teams: { teamId: string | null }[];
-  },
-) {
-  const points = await db
-    .select({
-      teamId: schema.playoffPoint.teamId,
-      set: schema.playoffPoint.set,
-      points: schema.playoffPoint.points,
-    })
-    .from(schema.playoffPoint)
-    .where(eq(schema.playoffPoint.matchupId, params.matchupId));
-
-  const winner = calculatePlayoffWinner({
-    bestOf: params.bestOf,
-    teams: params.teams,
-    points,
-  });
-
-  const dependentSlots = await db
-    .select({
-      id: schema.playoffMatchupTeam.id,
+      dependsOn: schema.playoffMatchupTeam.dependsOn,
       dependencyType: schema.playoffMatchupTeam.dependencyType,
     })
     .from(schema.playoffMatchupTeam)
@@ -980,22 +978,117 @@ async function updateDependentPlayoffSlots(
       schema.playoffMatchup,
       eq(schema.playoffMatchupTeam.matchupId, schema.playoffMatchup.id),
     )
-    .where(
-      and(
-        eq(schema.playoffMatchup.seasonId, params.seasonId),
-        eq(schema.playoffMatchupTeam.dependsOn, params.matchupId),
+    .where(inBracket);
+
+  const teams = slots.filter((slot) => slot.matchupId === params.matchupId);
+  if (params.points === null) {
+    const removed = await tx
+      .delete(schema.playoffPoint)
+      .where(
+        and(
+          eq(schema.playoffPoint.matchupId, params.matchupId),
+          eq(schema.playoffPoint.teamId, params.teamId),
+          eq(schema.playoffPoint.set, params.set),
+        ),
+      )
+      .returning({ set: schema.playoffPoint.set });
+    // Repeating a clear whose response got lost is harmless.
+    if (removed.length === 0) return;
+  } else {
+    if (!teams.some((team) => team.teamId === params.teamId)) {
+      throw new InvalidMatchupTeamError();
+    }
+    await tx
+      .insert(schema.playoffPoint)
+      .values({
+        matchupId: params.matchupId,
+        seasonId: params.seasonId,
+        teamId: params.teamId,
+        set: params.set,
+        points: params.points,
+      })
+      .onConflictDoUpdate({
+        target: [
+          schema.playoffPoint.matchupId,
+          schema.playoffPoint.teamId,
+          schema.playoffPoint.set,
+        ],
+        set: { points: params.points },
+      });
+  }
+
+  const points = await tx
+    .select({
+      matchupId: schema.playoffPoint.matchupId,
+      teamId: schema.playoffPoint.teamId,
+      set: schema.playoffPoint.set,
+      points: schema.playoffPoint.points,
+    })
+    .from(schema.playoffPoint)
+    .innerJoin(
+      schema.playoffMatchup,
+      eq(schema.playoffPoint.matchupId, schema.playoffMatchup.id),
+    )
+    .where(inBracket);
+
+  const winner = calculatePlayoffWinner({
+    bestOf: matchupRow.bestOf,
+    teams,
+    points: points.filter((point) => point.matchupId === params.matchupId),
+  });
+
+  const changedSlots = slots
+    .filter((slot) => slot.dependsOn === params.matchupId)
+    .map((slot) => ({
+      ...slot,
+      nextTeamId:
+        (slot.dependencyType === "loser" ? winner?.loserTeamId : winner?.winnerTeamId) ??
+        null,
+    }))
+    .filter((slot) => slot.nextTeamId !== slot.teamId);
+  if (changedSlots.length === 0) return;
+
+  // Filling an empty slot is normal progress. Replacing a team invalidates that game
+  // and everything fed by it.
+  const invalidated = new Map<string, string>();
+  const orphanedSlotIds: string[] = [];
+  const queue = changedSlots.filter((slot) => slot.teamId !== null);
+  for (const slot of queue) {
+    if (invalidated.has(slot.matchupId)) continue;
+    invalidated.set(slot.matchupId, slot.matchupLabel);
+    for (const dependent of slots) {
+      if (dependent.dependsOn !== slot.matchupId) continue;
+      if (dependent.teamId !== null) orphanedSlotIds.push(dependent.id);
+      queue.push({ ...dependent, nextTeamId: null });
+    }
+  }
+
+  const scoredMatchupIds = new Set(points.map((point) => point.matchupId));
+  const conflicts = [...invalidated].filter(([id]) => scoredMatchupIds.has(id));
+  if (conflicts.length > 0) {
+    if (!params.forceOverwrite) {
+      throw new PlayoffDownstreamScoresError(
+        conflicts.map(([, label]) => getEnglishMatchupLabel(label)),
+      );
+    }
+    await tx.delete(schema.playoffPoint).where(
+      inArray(
+        schema.playoffPoint.matchupId,
+        conflicts.map(([id]) => id),
       ),
     );
+  }
 
-  for (const slot of dependentSlots) {
-    const teamId =
-      slot.dependencyType === "loser"
-        ? (winner?.loserTeamId ?? null)
-        : (winner?.winnerTeamId ?? null);
-
-    await db
+  if (orphanedSlotIds.length > 0) {
+    await tx
       .update(schema.playoffMatchupTeam)
-      .set({ teamId })
+      .set({ teamId: null })
+      .where(inArray(schema.playoffMatchupTeam.id, orphanedSlotIds));
+  }
+  for (const slot of changedSlots) {
+    await tx
+      .update(schema.playoffMatchupTeam)
+      .set({ teamId: slot.nextTeamId })
       .where(eq(schema.playoffMatchupTeam.id, slot.id));
   }
 }
@@ -1032,12 +1125,14 @@ export async function generatePlayoffGraph(
 
   const generated = await buildPlayoffGraphFromStandings(db, params);
 
-  await db
-    .update(schema.category)
-    .set({ playoffFormat: params.format })
-    .where(eq(schema.category.id, params.categoryId));
-  await db.insert(schema.playoffMatchup).values(generated.matchups);
-  await db.insert(schema.playoffMatchupTeam).values(generated.teams);
+  await db.batch([
+    db
+      .update(schema.category)
+      .set({ playoffFormat: params.format })
+      .where(eq(schema.category.id, params.categoryId)),
+    db.insert(schema.playoffMatchup).values(generated.matchups),
+    db.insert(schema.playoffMatchupTeam).values(generated.teams),
+  ]);
 
   return {
     matchupsGenerated: generated.matchups.length,

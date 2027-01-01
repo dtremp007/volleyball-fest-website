@@ -62,7 +62,7 @@ function EquipoDetailPage() {
       <div className="min-h-screen">
         <section className="py-16">
           <div className="mx-auto max-w-6xl px-6">
-            <Button asChild variant="ghost" className="mb-8 gap-2 text-zinc-400">
+            <Button asChild variant="ghost" className="text-muted-foreground mb-8 gap-2">
               <Link to="/equipos">
                 <ArrowLeft className="size-4" />
                 Volver a equipos
@@ -94,7 +94,7 @@ function EquipoDetailPage() {
     <div className="min-h-screen">
       <section className="overflow-hidden py-16">
         <div className="relative mx-auto max-w-6xl px-6">
-          <Button asChild variant="ghost" className="mb-8 gap-2 text-zinc-400">
+          <Button asChild variant="ghost" className="text-muted-foreground mb-8 gap-2">
             <Link to="/equipos">
               <ArrowLeft className="size-4" />
               Volver a equipos
@@ -120,12 +120,12 @@ function EquipoDetailPage() {
             </div>
 
             <div className="min-w-0">
-              <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">
+              <h1 className="text-foreground text-4xl font-bold tracking-tight md:text-5xl">
                 {team.name}
               </h1>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <Badge variant="secondary">{team.category}</Badge>
-                <span className="flex items-center gap-1.5 text-zinc-400">
+                <span className="text-muted-foreground flex items-center gap-1.5">
                   <Users className="size-4" />
                   {team.players.length} jugadores
                 </span>

@@ -14,14 +14,21 @@ export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/build")
   beforeLoad: ({ context }) => {
     assertPermission(context.permix, "schedule.build");
   },
-  loader: async ({ params, context }) => {
-    const { seasonId } = params;
-    await context.queryClient.fetchQuery(
-      context.trpc.matchup.getScheduleBuilderState.queryOptions(
-        { seasonId },
-        { staleTime: 0 },
-      ),
-    );
+  // The builder reads its state once, on entry, so entry has to wait for current data:
+  // never a hover preload or a cached match from before the last edit.
+  preload: false,
+  preloadStaleTime: 0,
+  loader: {
+    staleReloadMode: "blocking",
+    handler: async ({ params, context }) => {
+      const { seasonId } = params;
+      await context.queryClient.query(
+        context.trpc.matchup.getScheduleBuilderState.queryOptions(
+          { seasonId },
+          { staleTime: 0 },
+        ),
+      );
+    },
   },
 });
 
@@ -30,11 +37,24 @@ function BuildPage() {
   const trpc = useTRPC();
 
   const { data } = useSuspenseQuery(
-    trpc.matchup.getScheduleBuilderState.queryOptions({ seasonId }, { staleTime: 0 }),
+    trpc.matchup.getScheduleBuilderState.queryOptions(
+      { seasonId },
+      {
+        staleTime: 0,
+        // The loader already fetched this. Edits live in the builder from here on.
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+    ),
   );
 
-  const saveMutation = useMutation(trpc.matchup.saveSchedule.mutationOptions());
-  const { mutateAsync: saveScheduleAsync, isPending: isSaving } = saveMutation;
+  const { mutateAsync: saveScheduleAsync } = useMutation(
+    trpc.matchup.saveSchedule.mutationOptions({
+      // Fail right away when offline, so the builder shows it instead of "Saving…".
+      networkMode: "always",
+    }),
+  );
 
   const handleSave = useCallback(
     async (snapshot: ScheduleBuilderSnapshot) => {
@@ -61,11 +81,9 @@ function BuildPage() {
     );
   }
 
-  const hasEvents = data.events.length > 0;
-
   return (
     <ScheduleBuilder
-      key={`${seasonId}:${data.revision}`}
+      key={seasonId}
       initialState={data}
       title={
         <span className="flex flex-col items-start gap-2">
@@ -80,8 +98,7 @@ function BuildPage() {
         </span>
       }
       onSave={handleSave}
-      isSaving={isSaving}
-      toolbarActions={
+      renderToolbarActions={({ hasEvents }) => (
         <Button asChild variant="outline" size="sm" disabled={!hasEvents}>
           <a
             href={`/api/event-pdf?seasonId=${encodeURIComponent(seasonId)}`}
@@ -92,7 +109,7 @@ function BuildPage() {
             Schedule PDF
           </a>
         </Button>
-      }
+      )}
     />
   );
 }

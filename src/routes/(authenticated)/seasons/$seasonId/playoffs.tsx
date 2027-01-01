@@ -32,6 +32,7 @@ import { useGraphViewportStorage } from "~/hooks/use-graph-viewport-storage";
 import type { PlayoffFormat } from "~/lib/db/schema";
 import { assertPermission } from "~/lib/permix/assert";
 import { layoutPlayoffGraph } from "~/lib/playoffs/graph-layout";
+import { getEnglishMatchupLabel, playoffRoundLabels } from "~/lib/playoffs/round-labels";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
 import { loadCachedFirst } from "~/lib/query/load-cached-first";
 import { cn } from "~/lib/utils";
@@ -52,15 +53,6 @@ export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/playoff
     );
   },
 });
-
-const roundLabels: Record<string, string> = {
-  "round-of-16": "Round of 16",
-  "play-in": "Play-in",
-  "quarter-final": "Quarterfinals",
-  semifinal: "Semifinals",
-  "third-place": "Tercer Lugar",
-  final: "Final",
-};
 
 const nodeTypes = {
   matchup: MatchupNode,
@@ -458,9 +450,11 @@ function MatchupNode({ data, selected }: NodeProps<Node<MatchupNodeData>>) {
       <div className="border-b px-3 py-2">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="cursor-text truncate text-sm font-semibold">{matchup.label}</p>
+            <p className="cursor-text truncate text-sm font-semibold">
+              {getEnglishMatchupLabel(matchup.label)}
+            </p>
             <p className="text-muted-foreground truncate text-xs">
-              {roundLabels[matchup.round] ?? matchup.round}
+              {playoffRoundLabels[matchup.round] ?? matchup.round}
             </p>
           </div>
           <Badge variant="secondary">Best of {matchup.bestOf}</Badge>

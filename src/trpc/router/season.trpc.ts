@@ -9,15 +9,10 @@ import {
   getSeasonById,
   getSeasonByState,
   getSeasons,
-  updateSeason,
   updateSeasonState,
 } from "~/lib/db/queries/season";
 import { permix, protectedProcedure, publicProcedure } from "~/trpc/init";
-import {
-  createSeasonSchema,
-  seasonStateEnum,
-  updateSeasonSchema,
-} from "~/validators/season.validators";
+import { createSeasonSchema, seasonStateEnum } from "~/validators/season.validators";
 
 type Season = Awaited<ReturnType<typeof getSeasonById>>;
 
@@ -49,12 +44,6 @@ export const seasonRouter = {
       return (await getSeasonById(db, input.id)) ?? null;
     }),
 
-  getByState: publicProcedure
-    .input(z.object({ state: seasonStateEnum }))
-    .query(async ({ input }) => {
-      return await getSeasonByState(db, input.state);
-    }),
-
   create: protectedProcedure
     .use(permix.checkMiddleware("season.create"))
     .input(createSeasonSchema)
@@ -67,13 +56,6 @@ export const seasonRouter = {
           message: error instanceof Error ? error.message : "Season could not be created",
         });
       }
-    }),
-
-  update: protectedProcedure
-    .use(permix.checkMiddleware("season.update"))
-    .input(z.object({ id: z.string(), data: updateSeasonSchema }))
-    .mutation(async ({ input }) => {
-      return await updateSeason(db, input.id, input.data);
     }),
 
   updateState: protectedProcedure

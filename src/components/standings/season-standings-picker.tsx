@@ -25,7 +25,7 @@ export function SeasonStandingsPicker({
 
   return (
     <div className="flex max-w-xs flex-col gap-1.5">
-      <label htmlFor="standings-season" className="text-sm text-zinc-400">
+      <label htmlFor="standings-season" className="text-muted-foreground text-sm">
         Temporada
       </label>
       <NativeSelect

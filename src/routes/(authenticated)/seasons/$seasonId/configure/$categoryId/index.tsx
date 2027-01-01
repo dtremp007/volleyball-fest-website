@@ -28,6 +28,7 @@ import {
   readTeamDrop,
   TeamCardOverlay,
 } from "~/components/configure/group-board";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Counter } from "~/components/counter";
 import { Button } from "~/components/ui/button";
 import {
@@ -71,6 +72,7 @@ function ConfigureCategoryPage() {
   );
   const [activeTeam, setActiveTeam] = useState<ConfigureTeam | null>(null);
   const [overGroupId, setOverGroupId] = useState<string | null>(null);
+  const [confirmReplace, setConfirmReplace] = useState(false);
 
   const mouseSensor = useSensor(MouseSensor, {
     activationConstraint: { distance: 5 },
@@ -98,7 +100,7 @@ function ConfigureCategoryPage() {
     matchups.some((matchup) => teamCategoryById.get(matchup.teamA.id) === item.id),
   );
 
-  const handleGenerate = async () => {
+  const generate = async () => {
     const groupsPayload = Array.from({ length: state.groupCount }, (_, index) => ({
       name: GROUP_NAMES[index] ?? `Group ${index + 1}`,
       teamIds: teamsInGroup(categoryTeams, state.assignments, index).map(
@@ -106,13 +108,6 @@ function ConfigureCategoryPage() {
       ),
       gamesPerTeam: state.gamesPerTeamByGroup[index] ?? 0,
     }));
-
-    if (categoryMatchupCount > 0) {
-      const confirmed = window.confirm(
-        "This will replace existing matchups for this category. Other categories will not be changed.",
-      );
-      if (!confirmed) return;
-    }
 
     try {
       const result = await generateMutation.mutateAsync({
@@ -134,6 +129,11 @@ function ConfigureCategoryPage() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to generate matchups");
     }
+  };
+
+  const handleGenerate = () => {
+    if (categoryMatchupCount > 0) setConfirmReplace(true);
+    else generate();
   };
 
   const handleDragStart = useCallback(
@@ -257,6 +257,15 @@ function ConfigureCategoryPage() {
       <DragOverlay dropAnimation={null}>
         {activeTeam ? <TeamCardOverlay team={activeTeam} /> : null}
       </DragOverlay>
+      <ConfirmDialog
+        open={confirmReplace}
+        onOpenChange={setConfirmReplace}
+        title="Replace matchups?"
+        description="This will replace existing matchups for this category. Other categories will not be changed."
+        confirmLabel="Replace matchups"
+        destructive
+        onConfirm={generate}
+      />
     </DndContext>
   );
 }

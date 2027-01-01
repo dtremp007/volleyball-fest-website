@@ -26,6 +26,7 @@ import {
   downloadScheduleImage,
   generateEventScheduleImage,
 } from "~/lib/canvas/event-schedule-image";
+import { getEnglishMatchupLabel } from "~/lib/playoffs/round-labels";
 import {
   formatEventDateForDisplay,
   getSlotDurationsByIndex,
@@ -38,7 +39,7 @@ import { useTRPC } from "~/trpc/react";
 const routeApi = getRouteApi("/(authenticated)/seasons/$seasonId/");
 
 function formatDate(dateStr: string) {
-  return formatEventDateForDisplay(dateStr).toLocaleDateString("es-MX", {
+  return formatEventDateForDisplay(dateStr).toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
@@ -198,7 +199,8 @@ export function PlayoffEventDetailsDrawer() {
                                     {formatMatchup(slot.courtA)}
                                   </div>
                                   <div className="text-muted-foreground text-xs">
-                                    {slot.courtA.label} · {slot.courtA.category}
+                                    {getEnglishMatchupLabel(slot.courtA.label)} ·{" "}
+                                    {slot.courtA.category}
                                   </div>
                                 </div>
                               ) : (
@@ -212,7 +214,8 @@ export function PlayoffEventDetailsDrawer() {
                                     {formatMatchup(slot.courtB)}
                                   </div>
                                   <div className="text-muted-foreground text-xs">
-                                    {slot.courtB.label} · {slot.courtB.category}
+                                    {getEnglishMatchupLabel(slot.courtB.label)} ·{" "}
+                                    {slot.courtB.category}
                                   </div>
                                 </div>
                               ) : (

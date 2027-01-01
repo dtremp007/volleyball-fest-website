@@ -1,14 +1,19 @@
-import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { CalendarPlus, FileText, Loader2, Sparkles } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { toast } from "sonner";
-import { ScheduleBuilder } from "~/components/schedule-builder/schedule-builder";
+import {
+  ScheduleBuilder,
+  type ScheduleBuilderToolbarControls,
+} from "~/components/schedule-builder/schedule-builder";
 import { Button } from "~/components/ui/button";
 import { assertPermission } from "~/lib/permix/assert";
 import { mapPlayoffSnapshotToSaveInput } from "~/lib/schedule/playoff-builder-state";
 import { useTRPC } from "~/trpc/react";
 import type { ScheduleBuilderSnapshot } from "~/validators/schedule-builder.validators";
+
+type ReplaceSchedule = ScheduleBuilderToolbarControls["replaceSchedule"];
 
 export const Route = createFileRoute(
   "/(authenticated)/seasons/$seasonId/playoffs_/build",
@@ -17,36 +22,55 @@ export const Route = createFileRoute(
   beforeLoad: ({ context }) => {
     assertPermission(context.permix, "playoff.build");
   },
-  loader: async ({ params, context }) => {
-    const { seasonId } = params;
-    await context.queryClient.fetchQuery(
-      context.trpc.playoff.getScheduleBuilderState.queryOptions(
-        { seasonId },
-        { staleTime: 0 },
-      ),
-    );
+  // The builder reads its state once, on entry, so entry has to wait for current data:
+  // never a hover preload or a cached match from before the last edit.
+  preload: false,
+  preloadStaleTime: 0,
+  loader: {
+    staleReloadMode: "blocking",
+    handler: async ({ params, context }) => {
+      const { seasonId } = params;
+      await context.queryClient.query(
+        context.trpc.playoff.getScheduleBuilderState.queryOptions(
+          { seasonId },
+          { staleTime: 0 },
+        ),
+      );
+    },
   },
 });
 
 function PlayoffBuildPage() {
   const { seasonId } = Route.useParams();
   const trpc = useTRPC();
+  const queryClient = useQueryClient();
 
-  const { data, refetch, isRefetching } = useSuspenseQuery(
-    trpc.playoff.getScheduleBuilderState.queryOptions({ seasonId }, { staleTime: 0 }),
+  const { data } = useSuspenseQuery(
+    trpc.playoff.getScheduleBuilderState.queryOptions(
+      { seasonId },
+      {
+        staleTime: 0,
+        // The loader already fetched this. Edits live in the builder from here on.
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+    ),
   );
-  const saveMutation = useMutation(trpc.playoff.saveSchedule.mutationOptions());
-  const { mutateAsync: saveScheduleAsync, isPending: isSaving } = saveMutation;
-  const createDatesMutation = useMutation(
+  const { mutateAsync: saveScheduleAsync } = useMutation(
+    trpc.playoff.saveSchedule.mutationOptions({
+      // Fail right away when offline, so the builder shows it instead of "Saving…".
+      networkMode: "always",
+    }),
+  );
+  const { mutateAsync: createDatesAsync } = useMutation(
     trpc.playoff.createDefaultScheduleEvents.mutationOptions(),
   );
-  const { mutateAsync: createDatesAsync, isPending: isCreatingDates } =
-    createDatesMutation;
-  const regenerateMutation = useMutation(
+  const { mutateAsync: regenerateScheduleAsync } = useMutation(
     trpc.playoff.regenerateSchedule.mutationOptions(),
   );
-  const { mutateAsync: regenerateScheduleAsync, isPending: isRegeneratingMutation } =
-    regenerateMutation;
+  /** Which toolbar action is running, to show its progress on the right button. */
+  const [running, setRunning] = useState<"dates" | "generate" | null>(null);
 
   const handleSave = useCallback(
     async (snapshot: ScheduleBuilderSnapshot) => {
@@ -55,38 +79,56 @@ function PlayoffBuildPage() {
     [saveScheduleAsync, seasonId],
   );
 
-  const handleCreateDates = useCallback(async () => {
+  const loadBuilderState = () =>
+    queryClient.query(
+      trpc.playoff.getScheduleBuilderState.queryOptions({ seasonId }, { staleTime: 0 }),
+    );
+
+  const handleCreateDates = async (replaceSchedule: ReplaceSchedule) => {
+    setRunning("dates");
     try {
-      const result = await createDatesAsync({ seasonId });
-      await refetch();
-      toast.success(`Created ${result.eventsCreated} playoff dates.`);
+      let eventsCreated = 0;
+      await replaceSchedule({
+        mutate: async () => {
+          ({ eventsCreated } = await createDatesAsync({ seasonId }));
+        },
+        load: loadBuilderState,
+      });
+      toast.success(`Created ${eventsCreated} playoff dates.`);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Failed to create playoff dates",
       );
     }
-  }, [createDatesAsync, refetch, seasonId]);
+    setRunning(null);
+  };
 
-  const handleRegenerate = useCallback(async () => {
+  const handleRegenerate = async (replaceSchedule: ReplaceSchedule) => {
+    setRunning("generate");
     try {
-      const result = await regenerateScheduleAsync({ seasonId });
-      await refetch();
+      let scheduledCount = 0;
+      let unscheduledCount = 0;
+      await replaceSchedule({
+        mutate: async () => {
+          ({ scheduledCount, unscheduledCount } = await regenerateScheduleAsync({
+            seasonId,
+          }));
+        },
+        load: loadBuilderState,
+      });
 
-      if (result.unscheduledCount > 0) {
-        toast.success(
-          `Generated playoff schedule: ${result.scheduledCount} placed, ${result.unscheduledCount} unscheduled.`,
-        );
-      } else {
-        toast.success(
-          `Generated playoff schedule: ${result.scheduledCount} matchups placed.`,
-        );
-      }
+      toast.success(
+        unscheduledCount > 0
+          ? `Generated playoff schedule: ${scheduledCount} placed, ${unscheduledCount} unscheduled.`
+          : `Generated playoff schedule: ${scheduledCount} matchups placed.`,
+      );
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Failed to generate playoff schedule",
       );
     }
-  }, [refetch, regenerateScheduleAsync, seasonId]);
+    setRunning(null);
+  };
 
   if (!data.hasMatchups) {
     return (
@@ -101,26 +143,16 @@ function PlayoffBuildPage() {
     );
   }
 
-  const hasPlayoffDates = data.events.length > 0;
-  const isRegenerating = isRegeneratingMutation || isRefetching;
-  const isBusy = isSaving || isCreatingDates || isRegenerating;
-
   return (
     <ScheduleBuilder
-      key={`${seasonId}:playoffs:${data.revision}`}
+      key={seasonId}
       initialState={data}
       title="Build Playoff Schedule"
       onSave={handleSave}
-      isSaving={isSaving}
-      toolbarActions={
+      renderToolbarActions={({ hasEvents, isBusy, replaceSchedule }) => (
         <>
-          <Button
-            asChild={hasPlayoffDates}
-            variant="outline"
-            size="sm"
-            disabled={!hasPlayoffDates}
-          >
-            {hasPlayoffDates ? (
+          <Button asChild={hasEvents} variant="outline" size="sm" disabled={!hasEvents}>
+            {hasEvents ? (
               <a
                 href={`/api/playoff-event-pdf?seasonId=${encodeURIComponent(seasonId)}`}
                 target="_blank"
@@ -136,14 +168,14 @@ function PlayoffBuildPage() {
               </>
             )}
           </Button>
-          {!hasPlayoffDates ? (
+          {!hasEvents ? (
             <Button
               variant="outline"
               size="sm"
-              onClick={handleCreateDates}
+              onClick={() => void handleCreateDates(replaceSchedule)}
               disabled={isBusy}
             >
-              {isCreatingDates || isRefetching ? (
+              {running === "dates" ? (
                 <>
                   <Loader2 className="mr-2 size-4 animate-spin" />
                   Creating...
@@ -159,10 +191,10 @@ function PlayoffBuildPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={handleRegenerate}
-            disabled={isBusy || !hasPlayoffDates}
+            onClick={() => void handleRegenerate(replaceSchedule)}
+            disabled={isBusy || !hasEvents}
           >
-            {isRegenerating ? (
+            {running === "generate" ? (
               <>
                 <Loader2 className="mr-2 size-4 animate-spin" />
                 Generating...
@@ -175,7 +207,7 @@ function PlayoffBuildPage() {
             )}
           </Button>
         </>
-      }
+      )}
     />
   );
 }

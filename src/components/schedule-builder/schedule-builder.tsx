@@ -8,9 +8,27 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { useBlocker } from "@tanstack/react-router";
 import { format } from "date-fns";
-import { CalendarPlus, Check, Cloud, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  AlertCircle,
+  CalendarPlus,
+  Check,
+  Cloud,
+  Loader2,
+  RotateCw,
+  Undo2,
+} from "lucide-react";
+import {
+  use,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { useHotkeys } from "react-hotkeys-hook";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "~/components/ui/button";
@@ -25,41 +43,127 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "~/components/ui/popover";
-import { toScheduleBuilderSnapshot } from "~/lib/schedule/builder-state";
 import { combineDateAndTime, getTimePart } from "~/lib/schedule/slot-times";
+import { cn } from "~/lib/utils";
 import type {
   ScheduleBuilderInitialState,
   ScheduleBuilderSnapshot,
 } from "~/validators/schedule-builder.validators";
+import {
+  createScheduleAutosave,
+  replaceScheduleFromServer,
+  type ScheduleAutosave,
+} from "./autosave";
 import { EventCard } from "./event-card";
 import { MatchupBlockOverlay } from "./matchup-block";
 import { ScheduleBuilderMobileNotice } from "./schedule-builder-mobile-notice";
-import { useScheduleStore } from "./store";
+import {
+  createScheduleStore,
+  getSaveStatus,
+  hasUnsavedChanges,
+  ScheduleStoreContext,
+  useScheduleStore,
+} from "./store";
 import type { DragData, DropData } from "./types";
 import { UnscheduledPanel } from "./unscheduled-panel";
-import { AUTOSAVE_INTERVAL } from "./utils";
 
 const SCORED_MATCHUP_LOCKED_MESSAGE =
   "Games with scores are locked. Other games can't be placed above them.";
 
+const SAVE_ERROR_TOAST_ID = "schedule-save-error";
+
+export type ScheduleBuilderToolbarControls = {
+  hasEvents: boolean;
+  /** A save or a server-side rewrite is running, or the board needs a reload. */
+  isBusy: boolean;
+  /**
+   * Run a server operation that rewrites the schedule, then show the result from
+   * `load`. Pending edits are saved first. Rejects when any step fails.
+   */
+  replaceSchedule: (operation: {
+    mutate: () => Promise<void>;
+    load: () => Promise<ScheduleBuilderInitialState>;
+  }) => Promise<void>;
+};
+
 export type ScheduleBuilderProps = {
+  /**
+   * Read once, on mount. Later values are ignored so a refetch can never replace
+   * unsaved edits. Give each season its own `key`.
+   */
   initialState: ScheduleBuilderInitialState;
+  /** Read once, on mount, so a board always saves to the season it was loaded from. */
   onSave: (snapshot: ScheduleBuilderSnapshot) => Promise<void>;
-  isSaving?: boolean;
-  toolbarActions?: ReactNode;
+  renderToolbarActions?: (controls: ScheduleBuilderToolbarControls) => ReactNode;
   title?: ReactNode;
-  autosaveIntervalMs?: number;
 };
 
 export function ScheduleBuilder({
   initialState,
   onSave,
-  isSaving = false,
-  toolbarActions,
+  renderToolbarActions,
   title = "Build Schedule",
-  autosaveIntervalMs = AUTOSAVE_INTERVAL,
 }: ScheduleBuilderProps) {
-  const init = useScheduleStore((state) => state.init);
+  const [store] = useState(() => createScheduleStore(initialState));
+  const [autosave] = useState(() =>
+    createScheduleAutosave({
+      store,
+      save: onSave,
+      onError: (message) => toast.error(message, { id: SAVE_ERROR_TOAST_ID }),
+    }),
+  );
+
+  useEffect(() => {
+    const saveWhenHidden = () => {
+      if (document.visibilityState === "hidden") void autosave.flush();
+    };
+
+    autosave.start();
+    document.addEventListener("visibilitychange", saveWhenHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", saveWhenHidden);
+      autosave.stop();
+    };
+  }, [autosave]);
+
+  // Finish saving before leaving, so the next page (or coming straight back here)
+  // reads the saved schedule.
+  const confirmLeave = useCallback(async () => {
+    if (!hasUnsavedChanges(store.getState())) return false;
+    await autosave.flush();
+    if (!hasUnsavedChanges(store.getState())) return false;
+    return !window.confirm(
+      "Your latest schedule changes couldn't be saved. Leave without saving them?",
+    );
+  }, [autosave, store]);
+  const shouldWarnBeforeUnload = useCallback(
+    () => hasUnsavedChanges(store.getState()),
+    [store],
+  );
+  useBlocker({
+    shouldBlockFn: confirmLeave,
+    // A save in flight still counts as unsaved until the server confirms it.
+    enableBeforeUnload: shouldWarnBeforeUnload,
+  });
+
+  return (
+    <ScheduleStoreContext value={store}>
+      <ScheduleBoard
+        autosave={autosave}
+        renderToolbarActions={renderToolbarActions}
+        title={title}
+      />
+    </ScheduleStoreContext>
+  );
+}
+
+type ScheduleBoardProps = Pick<ScheduleBuilderProps, "renderToolbarActions" | "title"> & {
+  autosave: ScheduleAutosave;
+};
+
+function ScheduleBoard({ autosave, renderToolbarActions, title }: ScheduleBoardProps) {
+  const dndId = useId();
+  const store = use(ScheduleStoreContext);
   const addEvents = useScheduleStore((state) => state.addEvents);
   const setActiveMatchup = useScheduleStore((state) => state.setActiveMatchup);
   const moveScheduledToUnscheduled = useScheduleStore(
@@ -67,50 +171,24 @@ export function ScheduleBuilder({
   );
   const moveMatchupToCourt = useScheduleStore((state) => state.moveMatchupToCourt);
   const reorderMatchup = useScheduleStore((state) => state.reorderMatchup);
+  const undo = useScheduleStore((state) => state.undo);
 
   const eventIds = useScheduleStore(useShallow((state) => state.events.map((e) => e.id)));
   const activeMatchup = useScheduleStore((state) => state.activeMatchup);
-  const isDirty = useScheduleStore((state) => state.isDirty);
-  const lastSaved = useScheduleStore((state) => state.lastSaved);
-  const setSaved = useScheduleStore((state) => state.setSaved);
+  const canUndo = useScheduleStore((state) => state.undoStack.length > 0);
+  const isSaving = useScheduleStore((state) => state.isSaving);
+  const isLocked = useScheduleStore((state) => state.lock !== null);
 
-  useEffect(() => {
-    init(initialState.events, initialState.unscheduledMatchups);
-  }, [initialState, init]);
+  // Skipped while typing in a field, where the browser's own undo applies.
+  useHotkeys("mod+z", undo, { preventDefault: true }, [undo]);
 
-  const persistIfDirty = useCallback(async () => {
-    if (!useScheduleStore.getState().isDirty) return;
-
-    const { events, unscheduledMatchups } = useScheduleStore.getState();
-    const snapshot = toScheduleBuilderSnapshot(events, unscheduledMatchups);
-
-    try {
-      await onSave(snapshot);
-      setSaved();
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? `Failed to save schedule: ${error.message}`
-          : "Failed to save schedule",
-      );
-    }
-  }, [onSave, setSaved]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      void persistIfDirty();
-    }, autosaveIntervalMs);
-
-    return () => clearInterval(interval);
-  }, [autosaveIntervalMs, persistIfDirty]);
-
-  useEffect(() => {
-    return () => {
-      if (useScheduleStore.getState().isDirty) {
-        void persistIfDirty();
-      }
-    };
-  }, [persistIfDirty]);
+  const replaceSchedule: ScheduleBuilderToolbarControls["replaceSchedule"] = useCallback(
+    async (operation) => {
+      if (!store) return;
+      await replaceScheduleFromServer({ store, autosave, ...operation });
+    },
+    [autosave, store],
+  );
 
   const mouseSensor = useSensor(MouseSensor, {
     activationConstraint: { distance: 5 },
@@ -143,6 +221,8 @@ export function ScheduleBuilder({
     },
     [setActiveMatchup],
   );
+
+  const handleDragCancel = useCallback(() => setActiveMatchup(null), [setActiveMatchup]);
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -238,39 +318,43 @@ export function ScheduleBuilder({
       <ScheduleBuilderMobileNotice title={title} />
 
       <div className="hidden min-h-0 md:flex md:flex-1 md:flex-col">
+        <ReloadRequiredBanner />
         <DndContext
+          id={dndId}
           sensors={sensors}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
+          onDragCancel={handleDragCancel}
         >
-          <div className="flex min-h-0 flex-1">
-            <UnscheduledPanel matchupsByCategory={initialState.matchupsByCategory} />
+          <div
+            className={cn("flex min-h-0 flex-1", isLocked && "opacity-60")}
+            inert={isLocked}
+          >
+            <UnscheduledPanel />
 
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="bg-card flex items-center justify-between border-b p-4">
                 <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
 
                 <div className="flex items-center gap-3">
-                  <div className="text-muted-foreground flex items-center gap-2 text-sm">
-                    {isSaving ? (
-                      <>
-                        <Loader2 className="size-4 animate-spin" />
-                        <span>Saving...</span>
-                      </>
-                    ) : isDirty ? (
-                      <>
-                        <Cloud className="size-4" />
-                        <span>Unsaved changes</span>
-                      </>
-                    ) : lastSaved ? (
-                      <>
-                        <Check className="size-4 text-green-500" />
-                        <span>Saved</span>
-                      </>
-                    ) : null}
-                  </div>
+                  <SaveStatusIndicator onRetry={autosave.flush} />
 
-                  {toolbarActions}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={undo}
+                    disabled={!canUndo}
+                    title="Undo (Ctrl+Z or ⌘Z)"
+                  >
+                    <Undo2 className="mr-2 size-4" />
+                    Undo
+                  </Button>
+
+                  {renderToolbarActions?.({
+                    hasEvents: eventIds.length > 0,
+                    isBusy: isSaving || isLocked,
+                    replaceSchedule,
+                  })}
 
                   <AddEventsPopover onAddEvents={handleAddEvents} />
                 </div>
@@ -308,6 +392,68 @@ export function ScheduleBuilder({
         </DndContext>
       </div>
     </>
+  );
+}
+
+function SaveStatusIndicator({ onRetry }: { onRetry: () => Promise<void> }) {
+  const status = useScheduleStore(getSaveStatus);
+  const saveError = useScheduleStore((state) => state.saveError);
+
+  return (
+    <div className="text-muted-foreground flex items-center gap-2 text-sm">
+      <div role="status" className="flex items-center gap-2">
+        {status === "saving" ? (
+          <>
+            <Loader2 className="size-4 animate-spin" />
+            <span>Saving…</span>
+          </>
+        ) : status === "error" ? (
+          <>
+            <AlertCircle className="text-destructive size-4" />
+            <span className="text-destructive" title={saveError ?? undefined}>
+              Save failed
+            </span>
+          </>
+        ) : status === "unsaved" ? (
+          <>
+            <Cloud className="size-4" />
+            <span>Unsaved changes</span>
+          </>
+        ) : (
+          <>
+            <Check className="size-4 text-green-500" />
+            <span>Saved</span>
+          </>
+        )}
+      </div>
+      {status === "error" ? (
+        <Button variant="outline" size="sm" onClick={() => void onRetry()}>
+          <RotateCw className="mr-2 size-4" />
+          Retry
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Shown when the server rewrote the schedule but the result couldn't be read back. */
+function ReloadRequiredBanner() {
+  const isReloadRequired = useScheduleStore((state) => state.lock === "reload-required");
+  if (!isReloadRequired) return null;
+
+  return (
+    <div
+      role="alert"
+      className="border-destructive/40 bg-destructive/10 flex items-center justify-between gap-4 border-b px-4 py-3 text-sm"
+    >
+      <p>
+        The schedule was updated, but the new version couldn&apos;t be loaded. Editing is
+        off until you reload.
+      </p>
+      <Button size="sm" onClick={() => window.location.reload()}>
+        Reload
+      </Button>
+    </div>
   );
 }
 

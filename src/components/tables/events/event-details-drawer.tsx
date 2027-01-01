@@ -42,7 +42,7 @@ type Props = {
 };
 
 function formatDate(dateStr: string) {
-  return formatEventDateForDisplay(dateStr).toLocaleDateString("es-MX", {
+  return formatEventDateForDisplay(dateStr).toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",

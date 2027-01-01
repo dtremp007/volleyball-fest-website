@@ -1,5 +1,4 @@
 import { TRPCError, type TRPCRouterRecord } from "@trpc/server";
-import { format } from "date-fns";
 import { z } from "zod";
 import { db } from "~/lib/db";
 import {
@@ -7,17 +6,13 @@ import {
   getPublicUnifiedSchedule,
 } from "~/lib/db/queries/public-schedule";
 import {
-  assertSeasonHasNoScores,
   autoScheduleMatchups,
   CategoryHasScoresError,
-  clearMatchupPlacementsForSeason,
   configureCategoryGroupsAndGenerateMatchups,
-  createEvent,
   createMatchup,
-  deleteEvent,
   deleteMatchup,
-  deleteMatchupsForSeason,
   generateMatchupsForSeason,
+  generateScheduleForDates,
   getEventMatchupsWithScores,
   getEventsBySeasonId,
   getEventWithMatchupsById,
@@ -27,6 +22,7 @@ import {
   hasMatchupsForSeason,
   MatchupHasScoresError,
   MatchupNotFoundError,
+  regenerateMatchupsForSeason,
   saveMatchupScorecard,
   saveSchedule,
   saveSetScore,
@@ -39,9 +35,8 @@ import {
   setActiveSchedulePreset,
 } from "~/lib/db/queries/schedule-preset";
 import { buildScheduleBuilderStateResponse } from "~/lib/schedule/builder-state";
-import { combineDateAndTime } from "~/lib/schedule/slot-times";
-import { getScheduleTemplateForDate } from "~/lib/schedule/weekday-templates";
 import { permix, protectedProcedure, publicProcedure } from "~/trpc/init";
+import { toSetScoreError } from "~/trpc/set-score-error";
 import { generateCategoryGroupsSchema } from "~/validators/group.validators";
 import {
   createMatchupSchema,
@@ -294,12 +289,10 @@ export const matchupRouter = {
     .input(z.object({ seasonId: z.string() }))
     .mutation(async ({ input }) => {
       try {
-        await deleteMatchupsForSeason(db, input.seasonId);
+        return { generated: await regenerateMatchupsForSeason(db, input.seasonId) };
       } catch (error) {
         throw mapMatchupMutationError(error);
       }
-      const count = await generateMatchupsForSeason(db, input.seasonId);
-      return { generated: count };
     }),
 
   /**
@@ -315,21 +308,12 @@ export const matchupRouter = {
       }),
     )
     .mutation(async ({ input }) => {
-      const [events, weights] = await Promise.all([
-        getEventsBySeasonId(db, input.seasonId),
-        resolveScheduleWeightsForSeason(db, input.seasonId, {
-          presetId: input.presetId,
-          weights: input.weights,
-        }),
-      ]);
+      const weights = await resolveScheduleWeightsForSeason(db, input.seasonId, {
+        presetId: input.presetId,
+        weights: input.weights,
+      });
       try {
-        await clearMatchupPlacementsForSeason(db, input.seasonId);
-        return await autoScheduleMatchups(
-          db,
-          input.seasonId,
-          events.map((event) => event.id),
-          weights,
-        );
+        return await autoScheduleMatchups(db, input.seasonId, weights);
       } catch (error) {
         throw mapMatchupMutationError(error);
       }
@@ -374,11 +358,9 @@ export const matchupRouter = {
     }),
 
   /**
-   * Generate schedule: create events from dates and auto-schedule matchups
-   * This will:
-   * 1. Generate matchups if they don't exist
-   * 2. Create events from the selected dates
-   * 3. Auto-schedule matchups across events and courts
+   * Generate schedule: replace the season's events with the selected dates and
+   * auto-schedule matchups (generating them if they don't exist).
+   * The live schedule only changes once solving has succeeded.
    */
   generateSchedule: protectedProcedure
     .use(permix.checkMiddleware("schedule.build"))
@@ -396,64 +378,34 @@ export const matchupRouter = {
     )
     .mutation(async ({ input }) => {
       const { seasonId } = input;
-      // Checked up front: the steps below delete every event before rescheduling.
-      try {
-        await assertSeasonHasNoScores(db, seasonId);
-      } catch (error) {
-        throw mapMatchupMutationError(error);
-      }
-      // Normalize: trim, filter empty, dedupe
-      const dates = [...new Set(input.dates.map((d) => d.trim()).filter(Boolean))];
-      if (dates.length === 0) {
-        throw new Error("At least one valid date is required");
-      }
-
       const weights = await resolveScheduleWeightsForSeason(db, seasonId, {
         presetId: input.presetId,
         weights: input.weights,
       });
 
+      let result: Awaited<ReturnType<typeof generateScheduleForDates>>;
+      try {
+        result = await generateScheduleForDates(db, {
+          seasonId,
+          dates: input.dates,
+          weights,
+        });
+      } catch (error) {
+        throw mapMatchupMutationError(error);
+      }
+
       if (input.presetId) {
         try {
           await setActiveSchedulePreset(db, seasonId, input.presetId);
         } catch {
-          // Generate can run before schedule config exists.
+          // The schedule is already saved; remembering the preset is best effort.
         }
       }
 
-      // Generate matchups if they don't exist
-      const hasMatchups = await hasMatchupsForSeason(db, seasonId);
-      if (!hasMatchups) {
-        await generateMatchupsForSeason(db, seasonId);
-      }
-
-      // Replace existing schedule: delete all events for this season so matchups become unscheduled
-      const existingEvents = await getEventsBySeasonId(db, seasonId);
-      for (const event of existingEvents) {
-        await deleteEvent(db, event.id);
-      }
-
-      // Create events from dates using weekday/Saturday start times
-      const eventIds: string[] = [];
-      for (const date of dates) {
-        const template = getScheduleTemplateForDate(date);
-        const event = await createEvent(db, {
-          seasonId,
-          name: format(new Date(`${date}T12:00:00`), "MMM d, yyyy"),
-          date: combineDateAndTime(date, template.startTime),
-        });
-        eventIds.push(event.id);
-      }
-
-      // Auto-schedule matchups across events
-      const scheduleResult = await autoScheduleMatchups(db, seasonId, eventIds, weights);
-
       return {
         success: true,
-        eventsCreated: eventIds.length,
-        eventIds,
-        scheduledCount: scheduleResult.scheduledCount,
-        unscheduledCount: scheduleResult.unscheduledCount,
+        eventsCreated: result.eventIds.length,
+        ...result,
       };
     }),
 
@@ -465,11 +417,15 @@ export const matchupRouter = {
         matchupId: z.string(),
         teamId: z.string(),
         set: z.number().int().positive(),
-        points: z.number().int().min(0),
+        points: z.number().int().min(0).nullable(),
       }),
     )
     .mutation(async ({ input }) => {
-      await saveSetScore(db, input);
+      try {
+        await saveSetScore(db, input);
+      } catch (error) {
+        throw toSetScoreError(error);
+      }
       return { success: true };
     }),
 
