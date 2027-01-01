@@ -328,11 +328,11 @@ export async function saveSetScore(
     .limit(1);
 
   if (!matchupRow || matchupRow.seasonId !== params.seasonId) {
-    throw new Error("Matchup not found");
+    throw new MatchupNotFoundError();
   }
 
   if (params.teamId !== matchupRow.teamAId && params.teamId !== matchupRow.teamBId) {
-    throw new Error("Invalid team");
+    throw new InvalidMatchupTeamError();
   }
 
   if (params.points === null) {
@@ -1080,9 +1080,17 @@ export class MatchupHasScoresError extends Error {
 }
 
 export class MatchupNotFoundError extends Error {
-  constructor() {
-    super("Matchup not found.");
+  constructor(message = "Matchup not found.") {
+    super(message);
     this.name = "MatchupNotFoundError";
+  }
+}
+
+/** A score was sent for a team that doesn't play in the matchup. */
+export class InvalidMatchupTeamError extends Error {
+  constructor() {
+    super("This team is not playing in this matchup.");
+    this.name = "InvalidMatchupTeamError";
   }
 }
 

@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "~/lib/db/schema";
 import { createTestDatabase, seedSeasonTeams } from "~/lib/db/test-database";
@@ -268,6 +268,40 @@ describe("playoff score propagation", () => {
     ]);
 
     expect(await teamIn("SF1-1")).toBe("t4");
+  });
+});
+
+describe("playoff score refusals", () => {
+  it("is NOT_FOUND for a missing matchup", async () => {
+    await expect(save("gone", "t4", 1, 25)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("is BAD_REQUEST for a team outside the matchup", async () => {
+    await expect(save("M1", "t1", 1, 25)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("stays INTERNAL_SERVER_ERROR for database failures, so they are retried", async () => {
+    await test.client.execute(`
+      CREATE TRIGGER fail_score BEFORE INSERT ON playoff_point
+      BEGIN SELECT RAISE(ABORT, 'database unavailable'); END;
+    `);
+    await expect(save("M1", "t4", 1, 25)).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+    });
+  });
+
+  it("names the third-place game in English", async () => {
+    await test.db
+      .update(schema.playoffMatchup)
+      .set({ label: "Tercer Lugar" })
+      .where(eq(schema.playoffMatchup.id, "Third"));
+    await win("M1", "t4", "t5");
+    await win("SF1", "t1", "t4");
+    await save("Third", "t4", 1, 25);
+
+    const error = await save("M1", "t5", 1, 30).catch((e: unknown) => e);
+
+    expect((error as TRPCError).message).toContain("SF1, Third Place");
   });
 });
 

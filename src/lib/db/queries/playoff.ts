@@ -6,10 +6,13 @@ import type { Database } from "~/lib/db";
 import { getCategories, getCategoryById } from "~/lib/db/queries/category";
 import {
   getStandingsBySeasonId,
+  InvalidMatchupTeamError,
+  MatchupNotFoundError,
   type EventWithMatchups,
   type TeamStanding,
 } from "~/lib/db/queries/schedule";
 import * as schema from "~/lib/db/schema";
+import { getEnglishMatchupLabel } from "~/lib/playoffs/round-labels";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
 import { combineDateAndTime, getDatePart, getTimePart } from "~/lib/schedule/slot-times";
 import type { PlayoffFormat } from "../schema/team.schema";
@@ -953,7 +956,7 @@ async function applyPlayoffSetScore(tx: Transaction, params: SavePlayoffSetScore
     .limit(1);
 
   if (!matchupRow || matchupRow.seasonId !== params.seasonId) {
-    throw new Error("Playoff matchup not found");
+    throw new MatchupNotFoundError("Playoff matchup not found.");
   }
 
   const inBracket = and(
@@ -993,7 +996,7 @@ async function applyPlayoffSetScore(tx: Transaction, params: SavePlayoffSetScore
     if (removed.length === 0) return;
   } else {
     if (!teams.some((team) => team.teamId === params.teamId)) {
-      throw new Error("Invalid playoff team");
+      throw new InvalidMatchupTeamError();
     }
     await tx
       .insert(schema.playoffPoint)
@@ -1064,7 +1067,9 @@ async function applyPlayoffSetScore(tx: Transaction, params: SavePlayoffSetScore
   const conflicts = [...invalidated].filter(([id]) => scoredMatchupIds.has(id));
   if (conflicts.length > 0) {
     if (!params.forceOverwrite) {
-      throw new PlayoffDownstreamScoresError(conflicts.map(([, label]) => label));
+      throw new PlayoffDownstreamScoresError(
+        conflicts.map(([, label]) => getEnglishMatchupLabel(label)),
+      );
     }
     await tx.delete(schema.playoffPoint).where(
       inArray(

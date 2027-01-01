@@ -20,6 +20,7 @@ import {
 import { playoffFormatEnum } from "~/lib/db/schema";
 import { buildPlayoffScheduleBuilderStateResponse } from "~/lib/schedule/playoff-builder-state";
 import { permix, protectedProcedure } from "~/trpc/init";
+import { toSetScoreError } from "~/trpc/set-score-error";
 
 const playoffCategoryInput = z.object({
   seasonId: z.string(),
@@ -163,7 +164,7 @@ export const playoffRouter = {
         if (error instanceof PlayoffDownstreamScoresError) {
           throw new TRPCError({ code: "CONFLICT", message: error.message });
         }
-        throw error;
+        throw toSetScoreError(error);
       }
       return { success: true };
     }),

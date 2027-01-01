@@ -36,6 +36,7 @@ import {
 } from "~/lib/db/queries/schedule-preset";
 import { buildScheduleBuilderStateResponse } from "~/lib/schedule/builder-state";
 import { permix, protectedProcedure, publicProcedure } from "~/trpc/init";
+import { toSetScoreError } from "~/trpc/set-score-error";
 import { generateCategoryGroupsSchema } from "~/validators/group.validators";
 import {
   createMatchupSchema,
@@ -420,7 +421,11 @@ export const matchupRouter = {
       }),
     )
     .mutation(async ({ input }) => {
-      await saveSetScore(db, input);
+      try {
+        await saveSetScore(db, input);
+      } catch (error) {
+        throw toSetScoreError(error);
+      }
       return { success: true };
     }),
 

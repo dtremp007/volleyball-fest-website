@@ -29,7 +29,7 @@ export function PreviousSeasonsSection({ seasons }: PreviousSeasonsSectionProps)
           <h2 className="mb-4 text-3xl font-bold tracking-tight md:text-4xl">
             Temporadas anteriores
           </h2>
-          <p className="mx-auto max-w-xl text-zinc-400">
+          <p className="text-muted-foreground mx-auto max-w-xl">
             Consulta las tablas de posiciones de temporadas pasadas.
           </p>
         </div>

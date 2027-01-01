@@ -170,6 +170,60 @@ describe("schedule candidates", () => {
     expect(await liveTables()).toEqual(before);
   });
 
+  describe("when the candidate brings its own matchups", () => {
+    beforeEach(async () => {
+      await test.db.insert(schema.group).values(
+        ["A", "B"].map((name) => ({
+          id: name,
+          name,
+          seasonId,
+          categoryId: "mixed",
+        })),
+      );
+      await test.db.update(schema.seasonTeam).set({ groupId: "A" });
+    });
+
+    const seasonTeam = (teamId: string) => eq(schema.seasonTeam.teamId, teamId);
+
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        "a team was removed",
+        () => test.db.delete(schema.seasonTeam).where(seasonTeam("t4")),
+      ],
+      [
+        "a team was added",
+        async () => {
+          const [existing] = await test.db
+            .select()
+            .from(schema.seasonTeam)
+            .where(seasonTeam("t1"));
+          await test.db.insert(schema.team).values({ ...existing, id: "t5" });
+          await test.db
+            .insert(schema.seasonTeam)
+            .values({ ...existing, teamId: "t5", groupId: null });
+        },
+      ],
+      [
+        "a team changed groups",
+        () =>
+          test.db.update(schema.seasonTeam).set({ groupId: "B" }).where(seasonTeam("t4")),
+      ],
+    ])("rejects it once %s", async (_change, changeRoster) => {
+      const [draft] = await generateScheduleCandidates(test.db, {
+        seasonId,
+        dates,
+        count: 1,
+        effort: "greedy",
+      });
+      await changeRoster();
+
+      await expect(applyScheduleDraft(test.db, draft!.id)).rejects.toThrow(
+        StaleScheduleDraftError,
+      );
+      expect(await liveTables()).toEqual({ events: [], matchups: [] });
+    });
+  });
+
   it("still applies drafts saved as a plain placements array", async () => {
     await seedLiveSchedule();
     const [draft] = await generateScheduleCandidates(test.db, {

@@ -8,7 +8,7 @@ import {
   type ScoreCell,
   type ScorecardMatchup,
 } from "~/lib/scorecard/model";
-import type { ScoreEntry } from "~/lib/scorecard/score-queue";
+import type { ScoreEntry, ScoreSaveError } from "~/lib/scorecard/score-queue";
 import { cn } from "~/lib/utils";
 
 const STATUS_TEXT: Record<ScoreEntry["status"], string> = {
@@ -22,13 +22,20 @@ type ScorecardGridProps = {
   title: string;
   matchups: ScorecardMatchup[];
   scoreEntry: ScoreEntryControls;
+  /** Lets the operator decide about a score refused as `overwritable`. */
+  onReviewConflict?: (error: ScoreSaveError) => void;
 };
 
 /**
  * Inputs sit in the DOM set by set, so Enter, Tab and the phone keyboard's
  * next/previous arrows all follow the same order.
  */
-export function ScorecardGrid({ title, matchups, scoreEntry }: ScorecardGridProps) {
+export function ScorecardGrid({
+  title,
+  matchups,
+  scoreEntry,
+  onReviewConflict,
+}: ScorecardGridProps) {
   const gridRef = React.useRef<HTMLDivElement>(null);
   const maxSets = Math.max(1, ...matchups.map((matchup) => matchup.bestOf));
 
@@ -131,6 +138,11 @@ export function ScorecardGrid({ title, matchups, scoreEntry }: ScorecardGridProp
                         onCommit={() => scoreEntry.commit(key)}
                         onKeyDown={(event) => handleKeyDown(event, key)}
                         onRetry={() => scoreEntry.retry(key)}
+                        onReviewConflict={
+                          error?.overwritable && onReviewConflict
+                            ? () => onReviewConflict(error)
+                            : undefined
+                        }
                       />
                     );
                   })}
@@ -141,7 +153,7 @@ export function ScorecardGrid({ title, matchups, scoreEntry }: ScorecardGridProp
         ))}
       </div>
 
-      <UnsavedBanner scoreEntry={scoreEntry} />
+      <UnsavedBanner scoreEntry={scoreEntry} onReviewConflict={onReviewConflict} />
     </div>
   );
 }
@@ -156,6 +168,7 @@ function ScoreInput({
   onCommit,
   onKeyDown,
   onRetry,
+  onReviewConflict,
 }: {
   cellKey: string;
   label: string;
@@ -166,6 +179,7 @@ function ScoreInput({
   onCommit: () => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => void;
   onRetry: () => void;
+  onReviewConflict: (() => void) | undefined;
 }) {
   const statusId = React.useId();
   const isFailed = status === "failed";
@@ -204,12 +218,16 @@ function ScoreInput({
         <button
           type="button"
           tabIndex={-1}
-          aria-label={`Retry ${label}`}
-          title={errorMessage}
+          aria-label={onReviewConflict ? `Review conflict: ${label}` : `Retry ${label}`}
+          title={onReviewConflict ? `Review conflict. ${errorMessage}` : errorMessage}
           className="text-destructive absolute inset-y-0 right-0 flex w-7 items-center justify-center"
-          onClick={onRetry}
+          onClick={onReviewConflict ?? onRetry}
         >
-          <RotateCw className="size-4" aria-hidden="true" />
+          {onReviewConflict ? (
+            <TriangleAlert className="size-4" aria-hidden="true" />
+          ) : (
+            <RotateCw className="size-4" aria-hidden="true" />
+          )}
         </button>
       ) : (
         status && <StatusIcon status={status} />
@@ -251,19 +269,23 @@ function SaveSummary({ entries }: { entries: ScoreEntry[] }) {
 }
 
 /** Stuck to the bottom of the screen so that it never shifts the inputs above it. */
-function UnsavedBanner({ scoreEntry }: { scoreEntry: ScoreEntryControls }) {
+function UnsavedBanner({
+  scoreEntry,
+  onReviewConflict,
+}: Pick<ScorecardGridProps, "scoreEntry" | "onReviewConflict">) {
   const failed = scoreEntry.entries.filter((entry) => entry.status === "failed");
   if (failed.length === 0) return null;
 
   const needsDecision = failed.filter((entry) => !entry.error?.retryable).length;
   const canRetryAll = needsDecision < failed.length;
+  const firstConflict = failed.find((entry) => entry.error?.overwritable)?.error;
 
   return (
     <section
       aria-label="Unsaved scores"
       className="border-destructive bg-background sticky bottom-2 z-10 mt-4 rounded-md border p-2 shadow-md"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex min-h-11 items-center gap-2 pl-1 text-sm font-medium">
           <TriangleAlert
             className="text-destructive size-4 shrink-0"
@@ -273,12 +295,23 @@ function UnsavedBanner({ scoreEntry }: { scoreEntry: ScoreEntryControls }) {
             ? "1 score not saved"
             : `${failed.length} scores not saved`}
         </p>
-        {canRetryAll && (
-          <Button className="h-11" onClick={scoreEntry.retryAll}>
-            <RotateCw aria-hidden="true" />
-            Retry all unsaved
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {canRetryAll && (
+            <Button
+              variant={firstConflict && onReviewConflict ? "outline" : "default"}
+              className="h-11"
+              onClick={scoreEntry.retryAll}
+            >
+              <RotateCw aria-hidden="true" />
+              Retry all unsaved
+            </Button>
+          )}
+          {firstConflict && onReviewConflict && (
+            <Button className="h-11" onClick={() => onReviewConflict(firstConflict)}>
+              Review conflict
+            </Button>
+          )}
+        </div>
       </div>
       {/* Collapsed, so the inputs stay reachable on a phone during an outage. */}
       <details className="text-sm">
@@ -303,14 +336,25 @@ function UnsavedBanner({ scoreEntry }: { scoreEntry: ScoreEntryControls }) {
                 </p>
                 <p className="text-muted-foreground">{error?.message}</p>
                 <div className="mt-1 flex gap-2">
-                  <Button
-                    variant="outline"
-                    className="h-11"
-                    aria-label={`Save ${cell.label} again`}
-                    onClick={() => scoreEntry.retry(key)}
-                  >
-                    {error?.retryable ? "Retry" : "Save mine"}
-                  </Button>
+                  {error?.overwritable && onReviewConflict ? (
+                    <Button
+                      variant="outline"
+                      className="h-11"
+                      aria-label={`Review conflict: ${cell.label}`}
+                      onClick={() => onReviewConflict(error)}
+                    >
+                      Review conflict
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      className="h-11"
+                      aria-label={`Save ${cell.label} again`}
+                      onClick={() => scoreEntry.retry(key)}
+                    >
+                      {error?.retryable ? "Retry" : "Save mine"}
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     className="h-11"

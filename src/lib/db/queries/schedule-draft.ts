@@ -47,10 +47,44 @@ const scheduleDraftPlanSchema = z.object({
   newMatchups: z.array(
     z.object({ id: z.string(), teamAId: z.string(), teamBId: z.string() }),
   ),
+  /** The teams and groups `newMatchups` was built from. */
+  roster: z
+    .array(
+      z.object({
+        teamId: z.string(),
+        categoryId: z.string().nullable(),
+        groupId: z.string().nullable(),
+      }),
+    )
+    .optional(),
   placements: z.array(scheduleDraftPlacementSchema),
 });
 
 type ScheduleDraftPlan = z.infer<typeof scheduleDraftPlanSchema>;
+
+type RosterEntry = NonNullable<ScheduleDraftPlan["roster"]>[number];
+
+async function getSeasonRoster(db: Database, seasonId: string): Promise<RosterEntry[]> {
+  return await db
+    .select({
+      teamId: schema.seasonTeam.teamId,
+      categoryId: schema.seasonTeam.categoryId,
+      groupId: schema.seasonTeam.groupId,
+    })
+    .from(schema.seasonTeam)
+    .where(eq(schema.seasonTeam.seasonId, seasonId));
+}
+
+function isSameRoster(a: RosterEntry[], b: RosterEntry[]) {
+  const bByTeamId = new Map(b.map((entry) => [entry.teamId, entry]));
+  return (
+    a.length === b.length &&
+    a.every((entry) => {
+      const other = bByTeamId.get(entry.teamId);
+      return other?.categoryId === entry.categoryId && other.groupId === entry.groupId;
+    })
+  );
+}
 
 function parseScheduleDraftPlan(placementsJson: string): ScheduleDraftPlan {
   if (placementsJson.trimStart().startsWith("[")) {
@@ -160,6 +194,8 @@ export async function generateScheduleCandidates(
     );
   }
 
+  // Read before planning: a change in between then makes the draft stale, not wrong.
+  const roster = await getSeasonRoster(db, seasonId);
   const { matchups, newMatchups } = await getOrPlanSeasonMatchups(db, seasonId);
   const presetIds = params.presetIds?.filter(Boolean) ?? [];
 
@@ -234,6 +270,7 @@ export async function generateScheduleCandidates(
     const plan: ScheduleDraftPlan = {
       events: plannedEvents.length > 0 ? plannedEvents : null,
       newMatchups,
+      roster: newMatchups.length > 0 ? roster : undefined,
       placements: result.placements,
     };
 
@@ -264,7 +301,7 @@ export async function generateScheduleCandidates(
 export class StaleScheduleDraftError extends Error {
   constructor() {
     super(
-      "This candidate is out of date because the season's matchups or game nights changed. Generate new candidates and try again.",
+      "This candidate is out of date because the season's teams, groups, matchups or game nights changed. Generate new candidates and try again.",
     );
     this.name = "StaleScheduleDraftError";
   }
@@ -297,6 +334,14 @@ export async function applyScheduleDraft(db: Database, draftId: string) {
   const newMatchups: PlannedMatchup[] =
     savedMatchups.length === 0 ? plan.newMatchups : [];
   const matchups = savedMatchups.length === 0 ? newMatchups : savedMatchups;
+
+  if (newMatchups.length > 0) {
+    const roster = await getSeasonRoster(db, seasonId);
+    // Drafts from before rosters were recorded can't be checked, so they count as stale.
+    if (!plan.roster || !isSameRoster(plan.roster, roster)) {
+      throw new StaleScheduleDraftError();
+    }
+  }
 
   const matchupById = new Map(matchups.map((matchup) => [matchup.id, matchup]));
   const eventIds = new Set((plan.events ?? savedEvents).map((event) => event.id));

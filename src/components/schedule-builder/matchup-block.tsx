@@ -5,6 +5,7 @@ import { AlertTriangle, Car, GripVertical, Lock } from "lucide-react";
 import { memo, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
+import { getEnglishMatchupLabel } from "~/lib/playoffs/round-labels";
 import { isDateUnavailable, normalizeDateOnly } from "~/lib/unavailable-dates";
 import { cn } from "~/lib/utils";
 import { useScheduleStore } from "./store";
@@ -65,7 +66,7 @@ function getCategoryColor(category: string) {
 
 function getMatchupDisplayLabel(matchup: Matchup) {
   const hasMissingTeam = matchup.teamA.isPlaceholder || matchup.teamB.isPlaceholder;
-  return hasMissingTeam ? (matchup.label ?? matchup.id) : null;
+  return hasMissingTeam ? getEnglishMatchupLabel(matchup.label ?? matchup.id) : null;
 }
 
 function MatchupContent({ matchup }: { matchup: Matchup }) {
