@@ -78,25 +78,6 @@ export const createSeason = async (db: Database, params: CreateSeasonParams) => 
   return season;
 };
 
-type UpdateSeasonParams = {
-  name?: string;
-  startDate?: string;
-  endDate?: string;
-};
-
-export const updateSeason = async (
-  db: Database,
-  id: string,
-  params: UpdateSeasonParams,
-) => {
-  const [season] = await db
-    .update(schema.season)
-    .set(params)
-    .where(eq(schema.season.id, id))
-    .returning();
-  return season;
-};
-
 export const updateSeasonState = async (db: Database, id: string, state: SeasonState) => {
   const [season] = await db
     .update(schema.season)

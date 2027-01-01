@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -48,9 +48,11 @@ export function SeasonStatusDialog({ seasonId, currentState }: Props) {
   const allowedNext = validStateTransitions[currentState] ?? [];
   const selectableStates = new Set<SeasonState>([currentState, ...allowedNext]);
 
-  useEffect(() => {
-    if (open) setSelectedState(currentState);
-  }, [open, currentState]);
+  const handleOpenChange = (nextOpen: boolean) => {
+    // Start each visit from the saved status, not from an abandoned choice.
+    if (nextOpen) setSelectedState(currentState);
+    setOpen(nextOpen);
+  };
 
   const updateStateMutation = useMutation(
     trpc.season.updateState.mutationOptions({
@@ -69,7 +71,7 @@ export function SeasonStatusDialog({ seasonId, currentState }: Props) {
   const canSave = selectedState !== currentState && selectableStates.has(selectedState);
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <button
           type="button"

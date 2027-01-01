@@ -38,7 +38,7 @@ import { useTRPC } from "~/trpc/react";
 const routeApi = getRouteApi("/(authenticated)/seasons/$seasonId/");
 
 function formatDate(dateStr: string) {
-  return formatEventDateForDisplay(dateStr).toLocaleDateString("es-MX", {
+  return formatEventDateForDisplay(dateStr).toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",

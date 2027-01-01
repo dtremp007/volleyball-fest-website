@@ -58,14 +58,15 @@ export function NavigationProgress() {
       clearShowDelay();
       clearTick();
 
-      setProgress(100);
       clearHide();
+      const completeTimer = setTimeout(() => setProgress(100), 0);
       hideRef.current = setTimeout(() => {
         setVisible(false);
         setProgress(0);
       }, COMPLETE_HIDE_MS);
 
       return () => {
+        clearTimeout(completeTimer);
         clearHide();
       };
     }

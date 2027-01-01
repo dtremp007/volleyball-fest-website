@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type ColumnFiltersState,
@@ -11,6 +11,8 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import {
   Table,
   TableBody,
@@ -44,6 +46,10 @@ export function TeamsDataTable() {
   const { data: teams } = useSuspenseQuery(trpc.team.list.queryOptions({ seasonId }));
   const { check } = usePermissions();
   const canUpdate = check("team.update");
+  const queryClient = useQueryClient();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const removeMutation = useMutation(trpc.team.removeFromSeason.mutationOptions());
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Compute column filters from URL search params
   const columnFilters: ColumnFiltersState = useMemo(() => {
@@ -106,11 +112,35 @@ export function TeamsDataTable() {
     setRowSelection({});
   };
 
-  const handleDeleteSelected = () => {
-    // TODO: Implement bulk delete
-    const selectedIds = Object.keys(rowSelection);
-    console.log("Delete teams:", selectedIds);
-    setRowSelection({});
+  const handleDeleteSelected = async () => {
+    setIsDeleting(true);
+    const failed: RowSelectionState = {};
+    let removed = 0;
+    let reason = "";
+    // One at a time: each removal is its own database transaction.
+    for (const teamId of Object.keys(rowSelection)) {
+      try {
+        await removeMutation.mutateAsync({ seasonId, teamId });
+        removed += 1;
+      } catch (error) {
+        failed[teamId] = true;
+        reason = error instanceof Error ? error.message : "";
+      }
+    }
+    await queryClient.invalidateQueries({
+      queryKey: trpc.team.list.queryKey({ seasonId }),
+    });
+    // Teams that could not be removed stay selected.
+    setRowSelection(failed);
+    setIsDeleting(false);
+
+    const failedCount = Object.keys(failed).length;
+    if (removed) toast.success(`Removed ${removed} team${removed === 1 ? "" : "s"}`);
+    if (failedCount) {
+      toast.error(
+        `Could not remove ${failedCount} team${failedCount === 1 ? "" : "s"}. ${reason}`,
+      );
+    }
   };
 
   const handleClearFilters = () => {
@@ -166,7 +196,18 @@ export function TeamsDataTable() {
         selectedCount={selectedCount}
         selectedTeamIds={Object.keys(rowSelection)}
         onClearSelection={handleClearSelection}
-        onDeleteSelected={handleDeleteSelected}
+        onDeleteSelected={() => setConfirmDelete(true)}
+        isDeleting={isDeleting}
+      />
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Remove ${selectedCount} team${selectedCount === 1 ? "" : "s"} from this season?`}
+        description="Teams that are not registered in any other season are deleted permanently. Teams that already have matchups will not be removed."
+        confirmLabel="Remove from season"
+        destructive
+        onConfirm={handleDeleteSelected}
       />
     </div>
   );

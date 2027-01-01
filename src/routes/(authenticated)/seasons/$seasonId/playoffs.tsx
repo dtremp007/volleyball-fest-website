@@ -58,7 +58,7 @@ const roundLabels: Record<string, string> = {
   "play-in": "Play-in",
   "quarter-final": "Quarterfinals",
   semifinal: "Semifinals",
-  "third-place": "Tercer Lugar",
+  "third-place": "Third Place",
   final: "Final",
 };
 
@@ -458,7 +458,10 @@ function MatchupNode({ data, selected }: NodeProps<Node<MatchupNodeData>>) {
       <div className="border-b px-3 py-2">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="cursor-text truncate text-sm font-semibold">{matchup.label}</p>
+            <p className="cursor-text truncate text-sm font-semibold">
+              {/* Brackets store the Spanish label the public pages show. */}
+              {matchup.label === "Tercer Lugar" ? "Third Place" : matchup.label}
+            </p>
             <p className="text-muted-foreground truncate text-xs">
               {roundLabels[matchup.round] ?? matchup.round}
             </p>

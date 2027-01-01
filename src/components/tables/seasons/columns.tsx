@@ -1,5 +1,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { Badge } from "~/components/ui/badge";
+import { formatEventDateForDisplay } from "~/lib/schedule/slot-times";
 import { ActionsMenu } from "./actions-menu";
 
 export type Season = {
@@ -30,7 +31,8 @@ const stateLabels: Record<string, string> = {
 };
 
 function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("es-MX", {
+  // Parses the parts so a date-only value is not read as UTC (a day early here).
+  return formatEventDateForDisplay(dateStr).toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
