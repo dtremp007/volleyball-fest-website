@@ -3,7 +3,8 @@ import { unorderedTeamPairKey } from "~/lib/schedule/matchup-pair";
 import { getTimePart } from "~/lib/schedule/slot-times";
 import type { ScheduleEvent } from "./types";
 
-export const AUTOSAVE_INTERVAL = 5000; // 5 seconds
+/** Autosave waits for this long without edits before saving. */
+export const AUTOSAVE_DEBOUNCE_MS = 1500;
 
 export function teamsOverlap(
   teamAId: string,
