@@ -50,7 +50,7 @@ function getSetWins(sets: MatchupInSeasonData["sets"]) {
 
 function patchMatchupSetScore(
   matchup: MatchupInSeasonData,
-  params: { teamId: string; set: number; points: number },
+  params: { teamId: string; set: number; points: number | null },
 ): MatchupInSeasonData {
   const existingSet = matchup.sets.find((setScore) => setScore.set === params.set);
   const isTeamA = params.teamId === matchup.teamA.id;
@@ -80,7 +80,7 @@ function patchMatchupSetScore(
 
 function updateMatchupInList(
   matchups: MatchupInSeasonData[],
-  params: { matchupId: string; teamId: string; set: number; points: number },
+  params: { matchupId: string; teamId: string; set: number; points: number | null },
 ) {
   return matchups.map((matchup) =>
     matchup.id === params.matchupId ? patchMatchupSetScore(matchup, params) : matchup,

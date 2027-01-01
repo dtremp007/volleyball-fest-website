@@ -70,9 +70,7 @@ function ScorecardPage() {
   if (!schedule.length) {
     return (
       <div className="container mx-auto px-4 py-8">
-        <p className="text-muted-foreground">
-          No hay partidos programados para anotar en los próximos días.
-        </p>
+        <p className="text-muted-foreground">No matchups have been scheduled yet.</p>
       </div>
     );
   }
@@ -83,6 +81,7 @@ function ScorecardPage() {
         <Label htmlFor="scorecard-event">Event</Label>
         <NativeSelect
           id="scorecard-event"
+          className="h-11"
           value={manualEventId ?? defaultEventId ?? ""}
           onChange={(e) => {
             navigate({
@@ -110,7 +109,7 @@ function ScorecardPage() {
         <EventMatchupsScoreTable eventId={selectedEventId} />
       ) : (
         <p className="text-muted-foreground mx-auto max-w-xl">
-          Selecciona un evento para comenzar a capturar resultados.
+          Select an event to enter scores.
         </p>
       )}
     </div>

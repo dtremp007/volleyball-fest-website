@@ -16,6 +16,7 @@ import {
   savePlayoffSchedule,
   savePlayoffSetScore,
 } from "~/lib/db/queries/playoff";
+import { clearPlayoffSetScore } from "~/lib/db/queries/playoff-score";
 import { playoffFormatEnum } from "~/lib/db/schema";
 import { buildPlayoffScheduleBuilderStateResponse } from "~/lib/schedule/playoff-builder-state";
 import { permix, protectedProcedure } from "~/trpc/init";
@@ -151,11 +152,16 @@ export const playoffRouter = {
         matchupId: z.string(),
         teamId: z.string(),
         set: z.number().int().positive(),
-        points: z.number().int().min(0),
+        points: z.number().int().min(0).nullable(),
       }),
     )
     .mutation(async ({ input }) => {
-      await savePlayoffSetScore(db, input);
+      const { points, ...cell } = input;
+      if (points === null) {
+        await clearPlayoffSetScore(db, cell);
+      } else {
+        await savePlayoffSetScore(db, { ...cell, points });
+      }
       return { success: true };
     }),
 } satisfies TRPCRouterRecord;
