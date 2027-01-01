@@ -9,6 +9,7 @@ import {
   HeadContent,
   Outlet,
   Scripts,
+  useRouterState,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
 import { createServerFn } from "@tanstack/react-start";
@@ -28,6 +29,7 @@ import { parseUserRole } from "~/lib/auth/roles";
 import type { PermissionsDefinition } from "~/lib/permix/permissions";
 import { rulesForRole } from "~/lib/permix/permissions";
 import { seo } from "~/lib/seo";
+import { isEnglishPath } from "~/lib/ui-language";
 import appCss from "~/styles.css?url";
 import type { AppRouter } from "~/trpc/router";
 
@@ -92,12 +94,11 @@ export const Route = createRootRouteWithContext<{
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
       { rel: "icon", type: "image/x-icon", href: "/favicon.ico" },
       {
         rel: "apple-touch-icon",
-        sizes: "180x180",
-        href: "/apple-touch-icon.png",
+        sizes: "192x192",
+        href: "/icon-192.png",
       },
       { rel: "manifest", href: "/manifest.json" },
     ],
@@ -153,8 +154,12 @@ function RootComponent() {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+  const lang = useRouterState({
+    select: (state) => (isEnglishPath(state.location.pathname) ? "en" : "es-MX"),
+  });
+
   return (
-    <html lang="es" suppressHydrationWarning>
+    <html lang={lang} suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

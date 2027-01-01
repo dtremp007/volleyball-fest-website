@@ -71,22 +71,23 @@ function EquiposPage() {
         <div className="relative mx-auto max-w-6xl px-6">
           <div className="mt-16 flex flex-col gap-4">
             <div>
-              <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">
+              <h1 className="text-foreground text-4xl font-bold tracking-tight md:text-5xl">
                 Equipos
               </h1>
-              <p className="mt-2 text-lg text-zinc-400">
+              <p className="text-muted-foreground mt-2 text-lg">
                 Conoce a todos los equipos participantes
               </p>
             </div>
 
             <div className="relative w-full md:w-80">
-              <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500" />
+              <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
               <Input
                 type="search"
                 placeholder="Buscar equipo..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="border-zinc-700 bg-zinc-800/50 pl-10 text-white placeholder:text-zinc-500"
+                aria-label="Buscar equipo"
+                className="pl-10"
               />
             </div>
           </div>

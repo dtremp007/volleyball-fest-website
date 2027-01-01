@@ -68,7 +68,7 @@ Key admin routes under `/seasons/$seasonId/`:
 | Testing         | [Vitest](https://vitest.dev/)                                                                             |
 | Package manager | **pnpm** (preferred; see `package.json` scripts)                                                          |
 
-> **Note:** `README.md` still mentions PostgreSQL from the upstream template. This project uses **Turso/SQLite**. The `docker-compose.yml` Postgres service is leftover template config and is not used by the app.
+> **Note:** `README.md` still mentions PostgreSQL from the upstream template. This project uses **Turso/SQLite**.
 
 ## Architecture
 
@@ -104,9 +104,9 @@ src/
 
 Roles are **global** (not per-season), stored on `user.role`. Parse with `parseUserRole` in `src/lib/auth/roles.ts`, which returns `null` (no permissions) for unknown roles. Do not treat every logged-in user as a full admin.
 
-| Role           | Access                                                                                                                                                          |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`admin`**    | Full league operator: seasons, teams (edit), schedule/playoff builders, settings, user management                                                                 |
+| Role              | Access                                                                                                                                                         |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`admin`**       | Full league operator: seasons, teams (edit), schedule/playoff builders, settings, user management                                                              |
 | **`scorekeeper`** | `season.read`, `team.read`, `score.update` only. Teams table is read-only. Nav is Teams + regular/playoff scorecards. Other admin routes redirect to `/admin`. |
 
 Permissions:
@@ -137,31 +137,31 @@ Permissions:
 
 ### Auth pages
 
-| Route     | Purpose     |
-| --------- | ----------- |
+| Route     | Purpose        |
+| --------- | -------------- |
 | `/login`  | Operator login |
-| `/signup` | User signup |
+| `/signup` | User signup    |
 
 ### Authenticated
 
-| Route                                    | Purpose                                              | Who            |
-| ---------------------------------------- | ---------------------------------------------------- | -------------- |
-| `/admin`                                 | Landing: admins → season overview; scorekeepers → scorecard | both      |
-| `/seasons`                               | Season list                                          | admin          |
-| `/seasons/new`                           | Create season                                        | admin          |
-| `/seasons/$seasonId`                     | Season overview                                      | admin          |
-| `/seasons/$seasonId/teams`               | Teams table (scorekeepers: read-only)               | both           |
-| `/seasons/$seasonId/scorecard`           | Live score entry                                     | both           |
-| `/seasons/$seasonId/configure`           | Group assignment workflow                            | admin          |
-| `/seasons/$seasonId/generate`             | Matchup generation and auto-scheduling              | admin          |
-| `/seasons/$seasonId/build`               | Visual schedule builder                              | admin          |
-| `/seasons/$seasonId/playoffs`            | Playoff bracket/overview                              | admin          |
-| `/seasons/$seasonId/playoffs/build`      | Playoff schedule builder                              | admin          |
-| `/seasons/$seasonId/playoffs/scorecard`  | Live playoff score entry                              | both           |
-| `/seasons/$seasonId/settings`            | Season settings                                      | admin          |
-| `/users`                                 | List users, change roles, create users              | admin          |
-| `/settings`                              | App settings                                         | admin          |
-| `/dashboard`                             | Legacy dashboard route, not normal season workflow   | admin          |
+| Route                                   | Purpose                                                     | Who   |
+| --------------------------------------- | ----------------------------------------------------------- | ----- |
+| `/admin`                                | Landing: admins → season overview; scorekeepers → scorecard | both  |
+| `/seasons`                              | Season list                                                 | admin |
+| `/seasons/new`                          | Create season                                               | admin |
+| `/seasons/$seasonId`                    | Season overview                                             | admin |
+| `/seasons/$seasonId/teams`              | Teams table (scorekeepers: read-only)                       | both  |
+| `/seasons/$seasonId/scorecard`          | Live score entry                                            | both  |
+| `/seasons/$seasonId/configure`          | Group assignment workflow                                   | admin |
+| `/seasons/$seasonId/generate`           | Matchup generation and auto-scheduling                      | admin |
+| `/seasons/$seasonId/build`              | Visual schedule builder                                     | admin |
+| `/seasons/$seasonId/playoffs`           | Playoff bracket/overview                                    | admin |
+| `/seasons/$seasonId/playoffs/build`     | Playoff schedule builder                                    | admin |
+| `/seasons/$seasonId/playoffs/scorecard` | Live playoff score entry                                    | both  |
+| `/seasons/$seasonId/settings`           | Season settings                                             | admin |
+| `/users`                                | List users, change roles, create users                      | admin |
+| `/settings`                             | App settings                                                | admin |
+| `/dashboard`                            | Legacy dashboard route, not normal season workflow          | admin |
 
 Authenticated league operations are season-scoped. Prefer adding admin pages
 that read or mutate season data under `/seasons/$seasonId/*`, and read
@@ -171,13 +171,13 @@ and owns the breadcrumb row plus the horizontal season menu.
 
 ### API
 
-| Route               | Purpose                      |
-| ------------------- | ---------------------------- |
-| `/api/trpc/$`       | tRPC handler                 |
-| `/api/auth/$`       | Better Auth handler          |
+| Route               | Purpose                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `/api/trpc/$`       | tRPC handler                                                                                               |
+| `/api/auth/$`       | Better Auth handler                                                                                        |
 | `/api/upload-image` | R2 image upload (team logos). Admins anytime; anonymous only while a season is `signup_open`, rate limited |
-| `/api/event-pdf`    | Event schedule PDF           |
-| `/api/team-pdf`     | Team roster PDF              |
+| `/api/event-pdf`    | Event schedule PDF                                                                                         |
+| `/api/team-pdf`     | Team roster PDF                                                                                            |
 
 ## Development Workflows
 
@@ -199,7 +199,7 @@ pnpm dev                # http://localhost:3000
 | `pnpm start`              | Run production server (`.output/server/index.mjs`)      |
 | `pnpm check`              | Format + lint + typecheck                               |
 | `pnpm test`               | Run Vitest                                              |
-| `pnpm db generate`        | Generate SQL from schema changes into `drizzle/`      |
+| `pnpm db generate`        | Generate SQL from schema changes into `drizzle/`        |
 | `pnpm db migrate`         | Apply pending SQL migrations                            |
 | `pnpm db studio`          | Drizzle Studio                                          |
 | `pnpm auth:generate`      | Regenerate Better Auth schema after auth config changes |
@@ -261,7 +261,6 @@ pnpm dev                # http://localhost:3000
 
 - **`season-2026-spring` hardcoded** in some public/auth entry points (`src/routes/index.tsx`, `src/routes/posiciones.tsx`, `src/routes/__root.tsx`, and the auth-page redirect). Prefer resolving the active season dynamically where practical.
 - **`.env.example` is stale** — missing R2 vars and Turso `DATABASE_AUTH_TOKEN`; use `src/env/server.ts` as source of truth.
-- **`docker-compose.yml`** is unused (Postgres template leftover).
 - **Public UI is Spanish** (`es-MX`); **admin UI is English** — see Language Policy above.
 - **Tests are minimal** — only `src/lib/standings/ranking.test.ts` exists today.
 - **`pnpm db push` is unsafe here** — always `pnpm db generate` + `pnpm db migrate`.
@@ -283,12 +282,12 @@ volleyball-fest-website-2/
 │   │   ├── schedule/              # Public schedule display + score table
 │   │   ├── schedule-builder/      # Admin drag-and-drop schedule builder (Zustand store)
 │   │   ├── standings/             # Standings table components
-│   │   ├── tables/                # Admin data tables (events, matchups, seasons, teams)
+│   │   ├── tables/                # Admin data tables (events, seasons, teams)
 │   │   └── ui/                    # shadcn/ui primitives
 │   ├── env/
 │   │   ├── client.ts              # Client-safe env (VITE_*)
 │   │   └── server.ts              # Server env validation (T3 env + Zod)
-│   ├── hooks/                     # use-permissions, use-file-upload, use-image-upload-handler, use-table-scroll
+│   ├── hooks/                     # use-permissions, use-file-upload, use-image-upload-handler
 │   ├── lib/
 │   │   ├── auth/                  # Better Auth config, client, roles
 │   │   ├── permix/                # RBAC rules, tRPC middleware, route assert

@@ -5,7 +5,9 @@ import {
   rootRouteId,
   useMatch,
   useRouter,
+  useRouterState,
 } from "@tanstack/react-router";
+import { isEnglishPath } from "~/lib/ui-language";
 import { Button } from "./ui/button";
 
 export function DefaultCatchBoundary({ error }: Readonly<ErrorComponentProps>) {
@@ -15,11 +17,25 @@ export function DefaultCatchBoundary({ error }: Readonly<ErrorComponentProps>) {
     select: (state) => state.id === rootRouteId,
   });
 
+  const english = useRouterState({
+    select: (state) => isEnglishPath(state.location.pathname),
+  });
+
   console.error(error);
 
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-6 p-4">
-      <ErrorComponent error={error} />
+      {english ? (
+        <ErrorComponent error={error} />
+      ) : (
+        // Raw error messages are technical and in English; keep them in the console.
+        <div role="alert" className="text-center">
+          <p className="text-lg font-semibold">Algo salió mal</p>
+          <p className="text-muted-foreground mt-1">
+            No pudimos cargar esta página. Inténtalo de nuevo.
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
@@ -27,11 +43,11 @@ export function DefaultCatchBoundary({ error }: Readonly<ErrorComponentProps>) {
             router.invalidate();
           }}
         >
-          Try Again
+          {english ? "Try Again" : "Reintentar"}
         </Button>
         {isRoot ? (
           <Button asChild variant="secondary">
-            <Link to="/">Home</Link>
+            <Link to="/">{english ? "Home" : "Inicio"}</Link>
           </Button>
         ) : (
           <Button asChild variant="secondary">
@@ -42,7 +58,7 @@ export function DefaultCatchBoundary({ error }: Readonly<ErrorComponentProps>) {
                 window.history.back();
               }}
             >
-              Go Back
+              {english ? "Go Back" : "Regresar"}
             </Link>
           </Button>
         )}

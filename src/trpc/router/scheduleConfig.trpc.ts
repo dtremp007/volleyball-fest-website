@@ -2,11 +2,10 @@ import type { TRPCRouterRecord } from "@trpc/server";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { db } from "~/lib/db";
-import { getScheduleConfig, upsertScheduleConfig } from "~/lib/db/queries/schedule";
+import { getScheduleConfig } from "~/lib/db/queries/schedule";
 import {
   createSchedulePreset,
   deleteSchedulePreset,
-  getActiveSchedulePreset,
   getSchedulePresets,
   setActiveSchedulePreset,
 } from "~/lib/db/queries/schedule-preset";
@@ -49,22 +48,6 @@ export const scheduleConfigRouter = {
       return await getScheduleConfig(db, input.seasonId);
     }),
 
-  /**
-   * Create or update schedule config for a season
-   */
-  upsert: protectedProcedure
-    .use(permix.checkMiddleware("schedule.build"))
-    .input(
-      z.object({
-        seasonId: z.string(),
-        defaultStartTime: z.string(), // e.g., "4:00 PM"
-        gamesPerEvening: z.number().int().positive(),
-      }),
-    )
-    .mutation(async ({ input }) => {
-      return await upsertScheduleConfig(db, input);
-    }),
-
   listPresets: protectedProcedure
     .use(permix.checkMiddleware("schedule.build"))
     .input(z.object({ seasonId: z.string() }))
@@ -99,24 +82,5 @@ export const scheduleConfigRouter = {
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input }) => {
       return await deleteSchedulePreset(db, input.id);
-    }),
-
-  setActivePreset: protectedProcedure
-    .use(permix.checkMiddleware("schedule.build"))
-    .input(z.object({ seasonId: z.string(), presetId: z.string().nullable() }))
-    .mutation(async ({ input }) => {
-      try {
-        return await setActiveSchedulePreset(db, input.seasonId, input.presetId);
-      } catch (error) {
-        mapActivePresetError(error);
-      }
-    }),
-
-  getActivePreset: protectedProcedure
-    .use(permix.checkMiddleware("schedule.build"))
-    .input(z.object({ seasonId: z.string() }))
-    .query(async ({ input }) => {
-      const preset = await getActiveSchedulePreset(db, input.seasonId);
-      return preset ? withParsedWeights(preset) : null;
     }),
 } satisfies TRPCRouterRecord;

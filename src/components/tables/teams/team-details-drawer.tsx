@@ -5,6 +5,7 @@ import { Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import AvatarUpload from "~/components/avatar-upload";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -72,6 +73,7 @@ export function TeamDetailsDrawer() {
   const { check } = usePermissions();
   const canUpdate = check("team.update");
   const [isEditing, setIsEditing] = useState(false);
+  const [pendingDiscard, setPendingDiscard] = useState<"close" | "cancel" | null>(null);
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [initialDraft, setInitialDraft] = useState<TeamDraft | null>(null);
 
@@ -131,20 +133,30 @@ export function TeamDetailsDrawer() {
     JSON.stringify(draft) !== JSON.stringify(initialDraft),
   );
 
-  const confirmDiscard = () =>
-    !isDirty || window.confirm("Discard the unsaved changes to this team?");
+  const closeDrawer = () => {
+    setIsEditing(false);
+    navigate({ search: (prev) => ({ ...prev, teamId: undefined }) });
+  };
+
+  const stopEditing = () => {
+    setDraft(initialDraft);
+    setIsEditing(false);
+  };
 
   const handleOpenChange = (open: boolean) => {
-    if (!open && confirmDiscard()) {
-      setIsEditing(false);
-      navigate({ search: (prev) => ({ ...prev, teamId: undefined }) });
-    }
+    if (open) return;
+    if (isDirty) setPendingDiscard("close");
+    else closeDrawer();
   };
 
   const cancelEditing = () => {
-    if (!confirmDiscard()) return;
-    setDraft(initialDraft);
-    setIsEditing(false);
+    if (isDirty) setPendingDiscard("cancel");
+    else stopEditing();
+  };
+
+  const discardChanges = () => {
+    if (pendingDiscard === "close") closeDrawer();
+    else stopEditing();
   };
 
   const save = () => {
@@ -277,6 +289,19 @@ export function TeamDetailsDrawer() {
             )}
           </DrawerFooter>
         )}
+
+        <ConfirmDialog
+          open={pendingDiscard !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDiscard(null);
+          }}
+          title="Discard changes?"
+          description="The unsaved changes to this team will be lost."
+          cancelLabel="Keep editing"
+          confirmLabel="Discard changes"
+          destructive
+          onConfirm={discardChanges}
+        />
       </DrawerContent>
     </Drawer>
   );

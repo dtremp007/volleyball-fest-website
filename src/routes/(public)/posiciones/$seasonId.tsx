@@ -64,10 +64,10 @@ function PosicionesSeasonPage() {
         <div className="relative mx-auto max-w-6xl px-6">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h1 className="text-4xl font-bold tracking-tight text-white md:text-5xl">
+              <h1 className="text-foreground text-4xl font-bold tracking-tight md:text-5xl">
                 Posiciones
               </h1>
-              <p className="mt-2 text-lg text-zinc-400">
+              <p className="text-muted-foreground mt-2 text-lg">
                 {selectedSeason
                   ? selectedSeason.name
                   : "Tabla de posiciones por partidos ganados"}

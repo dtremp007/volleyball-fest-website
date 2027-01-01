@@ -9,6 +9,7 @@ type Props = {
   selectedTeamIds: string[];
   onClearSelection: () => void;
   onDeleteSelected?: () => void;
+  isDeleting?: boolean;
 };
 
 export function BottomBar({
@@ -16,6 +17,7 @@ export function BottomBar({
   selectedTeamIds,
   onClearSelection,
   onDeleteSelected,
+  isDeleting = false,
 }: Props) {
   return (
     <motion.div
@@ -57,10 +59,11 @@ export function BottomBar({
               variant="destructive"
               size="sm"
               onClick={onDeleteSelected}
+              disabled={isDeleting}
               className="gap-1.5"
             >
               <Trash2 className="size-4 shrink-0" />
-              Delete
+              {isDeleting ? "Removing…" : "Remove"}
             </Button>
           )}
         </div>
