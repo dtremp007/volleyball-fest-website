@@ -8,7 +8,6 @@ import type { Database } from "~/lib/db";
 import { savePlayoffSetScore } from "~/lib/db/queries/playoff";
 import { saveSetScore } from "~/lib/db/queries/schedule";
 import * as schema from "~/lib/db/schema";
-import { clearPlayoffSetScore } from "./playoff-score";
 
 let client: ReturnType<typeof createClient>;
 let db: Database;
@@ -45,14 +44,14 @@ it("clears a playoff score and takes back the advancement it earned", async () =
   await savePlayoffSetScore(db, { ...semi, teamId: "b", points: 20 });
   expect(await finalist()).toBe("a");
 
-  await clearPlayoffSetScore(db, { ...semi, teamId: "a" });
+  await savePlayoffSetScore(db, { ...semi, teamId: "a", points: null });
   expect(await finalist()).toBeNull();
   const points = await client.execute("SELECT team_id, points FROM playoff_point");
   expect(points.rows.map((row) => [row.team_id, row.points])).toEqual([["b", 20]]);
 
   // Repeating a clear whose response got lost is harmless.
-  await clearPlayoffSetScore(db, { ...semi, teamId: "a" });
-  await clearPlayoffSetScore(db, { ...semi, teamId: "b" });
+  await savePlayoffSetScore(db, { ...semi, teamId: "a", points: null });
+  await savePlayoffSetScore(db, { ...semi, teamId: "b", points: null });
   expect((await client.execute("SELECT * FROM playoff_point")).rows).toHaveLength(0);
 });
 

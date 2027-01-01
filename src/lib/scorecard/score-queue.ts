@@ -4,6 +4,8 @@ export type ScoreSaveError = {
   message: string;
   /** Worth retrying unattended (no connection, timeout) rather than a server refusal. */
   retryable: boolean;
+  /** Refused because saving would erase other scores. `overwrite` saves it anyway. */
+  overwritable?: boolean;
 };
 
 export type ScoreEntry = {
@@ -14,6 +16,8 @@ export type ScoreEntry = {
   baseline: number | null;
   status: "pending" | "saving" | "saved" | "failed";
   error?: ScoreSaveError;
+  /** The operator agreed to erase other scores. Covers a single attempt. */
+  forceOverwrite?: boolean;
 };
 
 export type ScoreQueueSnapshot = {
@@ -28,9 +32,15 @@ export const EMPTY_SCORE_QUEUE_SNAPSHOT: ScoreQueueSnapshot = {
   entries: new Map(),
 };
 
+export type ScoreSaveOptions = { signal: AbortSignal; forceOverwrite: boolean };
+
 export type ScoreQueueOptions = {
   /** Rejects when the score was not saved. Must ignore late results once aborted. */
-  save: (cell: ScoreCell, points: number | null, signal: AbortSignal) => Promise<void>;
+  save: (
+    cell: ScoreCell,
+    points: number | null,
+    options: ScoreSaveOptions,
+  ) => Promise<void>;
   describeError: (error: unknown) => ScoreSaveError;
   /** Runs once saves have gone quiet, after at least one succeeded. */
   onSettled?: (info: { observed: boolean }) => void;
@@ -148,9 +158,23 @@ export class ScoreQueue {
 
   /** Sends one failed score again, overwriting whatever the server has. */
   retry(key: string) {
+    this.#resend(key, false);
+  }
+
+  /** Saves a score refused as `overwritable`, erasing the scores that depend on it. */
+  overwrite(key: string) {
+    if (this.#entries.get(key)?.error?.overwritable) this.#resend(key, true);
+  }
+
+  #resend(key: string, forceOverwrite: boolean) {
     const entry = this.#entries.get(key);
     if (entry?.status !== "failed") return;
-    this.#entries.set(key, { ...entry, status: "pending", error: undefined });
+    this.#entries.set(key, {
+      ...entry,
+      status: "pending",
+      error: undefined,
+      forceOverwrite,
+    });
     this.#emit();
     this.#pump(entry.cell.matchupId);
   }
@@ -164,10 +188,11 @@ export class ScoreQueue {
 
   /** Gives up on a failed score and goes back to the server's value. */
   discard(key: string) {
-    if (this.#entries.get(key)?.status !== "failed") return;
+    if (this.#entries.get(key)?.status !== "failed") return false;
     this.#entries.delete(key);
     this.#unpersist(key);
     this.#emit();
+    return true;
   }
 
   /**
@@ -225,13 +250,15 @@ export class ScoreQueue {
     }
   }
 
-  async #send(key: string, { cell, points: sent }: ScoreEntry) {
+  async #send(key: string, { cell, points: sent, forceOverwrite = false }: ScoreEntry) {
     this.#busyMatchups.add(cell.matchupId);
-    this.#update(key, { status: "saving", error: undefined });
+    // Consent is used up here. By the time a lost connection is back, later games may
+    // hold scores the operator never agreed to erase, so the server gets to ask again.
+    this.#update(key, { status: "saving", error: undefined, forceOverwrite: false });
 
     let error: ScoreSaveError | undefined;
     try {
-      await this.#saveWithTimeout(cell, sent);
+      await this.#saveWithTimeout(cell, sent, forceOverwrite);
     } catch (cause) {
       error = this.#options.describeError(cause);
     }
@@ -250,6 +277,8 @@ export class ScoreQueue {
         this.#update(key, { status: "pending", baseline: sent });
         this.#persist(key);
       }
+      // The scores other refusals were protecting may be gone now.
+      if (forceOverwrite) this.#retryOverwritable();
     } else if (isLatest) {
       this.#update(key, { status: "failed", error });
       if (error.retryable) this.#scheduleRetry();
@@ -262,7 +291,17 @@ export class ScoreQueue {
     this.#scheduleSettle();
   }
 
-  async #saveWithTimeout(cell: ScoreCell, points: number | null) {
+  #retryOverwritable() {
+    for (const [key, entry] of [...this.#entries]) {
+      if (entry.error?.overwritable) this.retry(key);
+    }
+  }
+
+  async #saveWithTimeout(
+    cell: ScoreCell,
+    points: number | null,
+    forceOverwrite: boolean,
+  ) {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
@@ -272,7 +311,11 @@ export class ScoreQueue {
       }, this.#options.timeoutMs ?? 15_000);
     });
     try {
-      await Promise.race([this.#options.save(cell, points, controller.signal), timeout]);
+      const { signal } = controller;
+      await Promise.race([
+        this.#options.save(cell, points, { signal, forceOverwrite }),
+        timeout,
+      ]);
     } finally {
       clearTimeout(timer);
     }

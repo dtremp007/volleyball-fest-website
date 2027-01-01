@@ -17,7 +17,6 @@ import {
   savePlayoffSchedule,
   savePlayoffSetScore,
 } from "~/lib/db/queries/playoff";
-import { clearPlayoffSetScore } from "~/lib/db/queries/playoff-score";
 import { playoffFormatEnum } from "~/lib/db/schema";
 import { buildPlayoffScheduleBuilderStateResponse } from "~/lib/schedule/playoff-builder-state";
 import { permix, protectedProcedure } from "~/trpc/init";
@@ -158,13 +157,8 @@ export const playoffRouter = {
       }),
     )
     .mutation(async ({ input }) => {
-      const { points, ...cell } = input;
       try {
-        if (points === null) {
-          await clearPlayoffSetScore(db, cell);
-        } else {
-          await savePlayoffSetScore(db, { ...cell, points });
-        }
+        await savePlayoffSetScore(db, input);
       } catch (error) {
         if (error instanceof PlayoffDownstreamScoresError) {
           throw new TRPCError({ code: "CONFLICT", message: error.message });

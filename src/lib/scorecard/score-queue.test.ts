@@ -1,4 +1,6 @@
+import { TRPCClientError } from "@trpc/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describeSaveError } from "~/hooks/use-score-entry";
 import { scoreCellKey, type ScoreCell } from "./model";
 import { ScoreQueue, type ScoreQueueOptions } from "./score-queue";
 
@@ -26,6 +28,7 @@ type Request = {
   key: string;
   points: number | null;
   signal: AbortSignal;
+  forceOverwrite: boolean;
   resolve: () => void;
   reject: (error: Error) => void;
 };
@@ -40,9 +43,15 @@ function setup(
     storage,
     storagePrefix: PREFIX,
     onSettled,
-    save: (target, points, signal) =>
+    save: (target, points, options) =>
       new Promise<void>((resolve, reject) => {
-        requests.push({ key: scoreCellKey(target), points, signal, resolve, reject });
+        requests.push({
+          key: scoreCellKey(target),
+          points,
+          ...options,
+          resolve,
+          reject,
+        });
       }),
     describeError: (error) => ({
       message: (error as Error).message,
@@ -207,6 +216,109 @@ describe("failed saves", () => {
     enter("26", cell(), 10);
     expect(requests[1].points).toBe(26);
     expect(entry()).toMatchObject({ baseline: 10, status: "saving" });
+  });
+});
+
+describe("saves that would erase later scores", () => {
+  const trpcError = (code: string, message: string) =>
+    TRPCClientError.from({ error: { message, code: -32000, data: { code } } });
+  const conflict = () => trpcError("CONFLICT", "Later games have scores: Final.");
+
+  async function setupConflict(points = "25") {
+    const storage = new MemoryStorage();
+    const result = setup(storage, { describeError: describeSaveError });
+    result.enter(points, cell(), 10);
+    result.requests[0].reject(conflict());
+    await flush();
+    return { storage, ...result };
+  }
+
+  it("waits for the operator instead of retrying", async () => {
+    const { queue, requests, entry } = await setupConflict();
+    await vi.advanceTimersByTimeAsync(600_000);
+    queue.retryAll();
+
+    expect(requests.map((request) => request.forceOverwrite)).toEqual([false]);
+    expect(entry()).toMatchObject({
+      status: "failed",
+      error: { message: "Later games have scores: Final.", overwritable: true },
+    });
+  });
+
+  it.each([
+    ["25", 25],
+    ["", null],
+  ])("sends %j again with forceOverwrite once confirmed", async (text, points) => {
+    const { queue, requests, entry, storage } = await setupConflict(text);
+    queue.overwrite(KEY);
+    expect(requests[1]).toMatchObject({ key: KEY, points, forceOverwrite: true });
+
+    requests[1].resolve();
+    await flush();
+    expect(entry()?.status).toBe("saved");
+    expect(storage.length).toBe(0);
+    // Closing the dialog also asks to discard, which must not undo the save.
+    expect(queue.discard(KEY)).toBe(false);
+  });
+
+  it("drops the edit when the operator keeps the existing scores", async () => {
+    const { queue, requests, entry, storage } = await setupConflict();
+    expect(queue.discard(KEY)).toBe(true);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(entry()).toBeUndefined();
+    expect(storage.length).toBe(0);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("asks again rather than forcing a retry after losing the connection", async () => {
+    const { queue, requests, entry } = await setupConflict();
+    queue.overwrite(KEY);
+    requests[1].reject(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests[2]).toMatchObject({ points: 25, forceOverwrite: false });
+    requests[2].reject(conflict());
+    await flush();
+    expect(entry()?.error?.overwritable).toBe(true);
+  });
+
+  it("does not force a newer value entered during the overwrite", async () => {
+    const { queue, requests, enter } = await setupConflict();
+    queue.overwrite(KEY);
+    enter("26", cell(), 10);
+    requests[1].resolve();
+    await flush();
+    expect(requests[2]).toMatchObject({ points: 26, forceOverwrite: false });
+  });
+
+  it("saves other refused scores once an overwrite cleared the way", async () => {
+    const { queue, requests, enter } = await setupConflict();
+    enter("15", cell("b"), 20);
+    requests[1].reject(conflict());
+    await flush();
+
+    queue.overwrite(KEY);
+    requests[2].resolve();
+    await flush();
+    expect(requests[3]).toMatchObject({
+      key: "m1:b:1",
+      points: 15,
+      forceOverwrite: false,
+    });
+  });
+
+  it("only offers to overwrite on CONFLICT", () => {
+    expect(describeSaveError(trpcError("FORBIDDEN", "No"))).toEqual({
+      message: "No",
+      retryable: false,
+    });
+    for (const error of [
+      new Error("Timed out"),
+      trpcError("INTERNAL_SERVER_ERROR", "Oops"),
+    ]) {
+      const described = describeSaveError(error);
+      expect(described.retryable).toBe(true);
+      expect(described.overwritable).toBeUndefined();
+    }
   });
 });
 

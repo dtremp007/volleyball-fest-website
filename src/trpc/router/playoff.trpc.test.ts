@@ -83,7 +83,7 @@ function save(
   matchupId: string,
   teamId: string,
   set: number,
-  points: number,
+  points: number | null,
   forceOverwrite?: boolean,
 ) {
   const caller = t.createCallerFactory(t.router(playoffRouter))({
@@ -181,6 +181,69 @@ describe("playoff score propagation", () => {
     expect(await teamIn("SF1-1")).toBe("t5");
     expect([await teamIn("Final-0"), await teamIn("Third-0")]).toEqual([null, null]);
     expect([await teamIn("Final-1"), await teamIn("Third-1")]).toEqual(["t2", "t3"]);
+  });
+
+  it("blocks clearing a score that advanced a team into a scored game", async () => {
+    await win("M1", "t4", "t5");
+    await win("SF1", "t4", "t1");
+    await win("SF2", "t2", "t3");
+    await win("Final", "t2", "t4");
+    const before = await bracket();
+
+    const error = await save("M1", "t4", 2, null).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "CONFLICT" });
+    expect((error as TRPCError).message).toContain("SF1, Final");
+    expect(await bracket()).toEqual(before);
+  });
+
+  it("clears a score and everything it invalidates when forced", async () => {
+    await win("M1", "t4", "t5");
+    await win("SF1", "t4", "t1");
+    await win("SF2", "t2", "t3");
+    await win("Final", "t2", "t4");
+
+    await save("M1", "t4", 2, null, true);
+
+    const { points } = await bracket();
+    expect(
+      points
+        .filter((point) => point.matchupId !== "SF2")
+        .map((point) => `${point.matchupId}:${point.teamId}:${point.set}`)
+        .sort(),
+    ).toEqual(["M1:t4:1", "M1:t5:1", "M1:t5:2"]);
+    expect([
+      await teamIn("SF1-1"),
+      await teamIn("Final-0"),
+      await teamIn("Third-0"),
+    ]).toEqual([null, null, null]);
+    expect([await teamIn("Final-1"), await teamIn("Third-1")]).toEqual(["t2", "t3"]);
+  });
+
+  it("clears a score without asking while later games are unscored", async () => {
+    await win("M1", "t4", "t5");
+
+    await save("M1", "t4", 2, null);
+    expect(await teamIn("SF1-1")).toBeNull();
+
+    // A retry after a lost response finds nothing left to clear.
+    const before = await bracket();
+    await save("M1", "t4", 2, null);
+    expect(await bracket()).toEqual(before);
+  });
+
+  it("rolls a forced clear back when it can't finish", async () => {
+    await win("M1", "t4", "t5");
+    await win("SF1", "t4", "t1");
+    await test.client.execute(`
+      CREATE TRIGGER fail_advance BEFORE UPDATE ON playoff_matchup_team
+      BEGIN SELECT RAISE(ABORT, 'advance failed'); END;
+    `);
+    const before = await bracket();
+
+    await expect(save("M1", "t4", 2, null, true)).rejects.toThrow();
+
+    expect(await bracket()).toEqual(before);
   });
 
   it("rolls the score back when advancing a team fails", async () => {

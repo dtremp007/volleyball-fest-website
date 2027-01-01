@@ -68,7 +68,7 @@ function RegularScorecard({
     matchups,
     isFetching,
     eventQueryKey: trpc.matchup.getEventMatchupsForScoring.queryKey({ eventId }),
-    saveScore: ({ matchupId, teamId, set }, points, signal) =>
+    saveScore: ({ matchupId, teamId, set }, points, { signal }) =>
       trpcClient.matchup.saveSetScore.mutate(
         { seasonId, matchupId, teamId, set, points },
         { signal },

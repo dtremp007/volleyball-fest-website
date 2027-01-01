@@ -900,7 +900,8 @@ type SavePlayoffSetScoreParams = {
   matchupId: string;
   teamId: string;
   set: number;
-  points: number;
+  /** `null` removes the score, taking back any advancement it earned. */
+  points: number | null;
   /** Clear the scores of later games that depend on a replaced team. */
   forceOverwrite?: boolean;
 };
@@ -916,7 +917,7 @@ function isDatabaseBusy(error: unknown): boolean {
 }
 
 /**
- * Save one set score and advance teams through the bracket, all or nothing.
+ * Save or clear one set score and advance teams through the bracket, all or nothing.
  *
  * This is a write transaction rather than a batch: who advances depends on the points
  * already saved, and both teams' scores are often submitted at the same moment. Reading
@@ -977,27 +978,41 @@ async function applyPlayoffSetScore(tx: Transaction, params: SavePlayoffSetScore
     .where(inBracket);
 
   const teams = slots.filter((slot) => slot.matchupId === params.matchupId);
-  if (!teams.some((team) => team.teamId === params.teamId)) {
-    throw new Error("Invalid playoff team");
+  if (params.points === null) {
+    const removed = await tx
+      .delete(schema.playoffPoint)
+      .where(
+        and(
+          eq(schema.playoffPoint.matchupId, params.matchupId),
+          eq(schema.playoffPoint.teamId, params.teamId),
+          eq(schema.playoffPoint.set, params.set),
+        ),
+      )
+      .returning({ set: schema.playoffPoint.set });
+    // Repeating a clear whose response got lost is harmless.
+    if (removed.length === 0) return;
+  } else {
+    if (!teams.some((team) => team.teamId === params.teamId)) {
+      throw new Error("Invalid playoff team");
+    }
+    await tx
+      .insert(schema.playoffPoint)
+      .values({
+        matchupId: params.matchupId,
+        seasonId: params.seasonId,
+        teamId: params.teamId,
+        set: params.set,
+        points: params.points,
+      })
+      .onConflictDoUpdate({
+        target: [
+          schema.playoffPoint.matchupId,
+          schema.playoffPoint.teamId,
+          schema.playoffPoint.set,
+        ],
+        set: { points: params.points },
+      });
   }
-
-  await tx
-    .insert(schema.playoffPoint)
-    .values({
-      matchupId: params.matchupId,
-      seasonId: params.seasonId,
-      teamId: params.teamId,
-      set: params.set,
-      points: params.points,
-    })
-    .onConflictDoUpdate({
-      target: [
-        schema.playoffPoint.matchupId,
-        schema.playoffPoint.teamId,
-        schema.playoffPoint.set,
-      ],
-      set: { points: params.points },
-    });
 
   const points = await tx
     .select({

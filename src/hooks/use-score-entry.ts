@@ -12,6 +12,7 @@ import {
   EMPTY_SCORE_QUEUE_SNAPSHOT,
   ScoreQueue,
   type ScoreSaveError,
+  type ScoreSaveOptions,
 } from "~/lib/scorecard/score-queue";
 
 /** Refusals that the same request will keep getting. */
@@ -20,15 +21,17 @@ const PERMANENT_ERROR_CODES = new Set([
   "UNAUTHORIZED",
   "FORBIDDEN",
   "NOT_FOUND",
-  "CONFLICT",
   "PRECONDITION_FAILED",
 ]);
 
-function describeSaveError(error: unknown): ScoreSaveError {
+export function describeSaveError(error: unknown): ScoreSaveError {
   if (error instanceof TRPCClientError) {
     const code = (error.data as { code?: string } | null | undefined)?.code;
     if (code === "UNAUTHORIZED") {
       return { message: "Your session ended. Log in and retry.", retryable: false };
+    }
+    if (code === "CONFLICT") {
+      return { message: error.message, retryable: false, overwritable: true };
     }
     if (code) {
       return { message: error.message, retryable: !PERMANENT_ERROR_CODES.has(code) };
@@ -45,7 +48,7 @@ type ScoreQueueConfig<TData> = {
   saveScore: (
     cell: ScoreCell,
     points: number | null,
-    signal: AbortSignal,
+    options: ScoreSaveOptions,
   ) => Promise<unknown>;
   patchEvent: (data: TData, cell: ScoreCell, points: number | null) => TData;
   /** Queries that derive from scores. Refreshed after a burst of saves, not per cell. */
@@ -78,14 +81,18 @@ function useScoreQueue<TData>(config: ScoreQueueConfig<TData>) {
       storagePrefix,
       storage: isBrowser ? readLocalStorage() : null,
       describeError: describeSaveError,
-      save: async (cell, points, signal) => {
-        await config.saveScore(cell, points, signal);
+      save: async (cell, points, options) => {
+        await config.saveScore(cell, points, options);
         // A refetch that started before this save would bring the old score back.
         await queryClient.cancelQueries({ queryKey: config.eventQueryKey });
-        if (signal.aborted) return;
+        if (options.signal.aborted) return;
         queryClient.setQueryData<TData>(config.eventQueryKey, (data) =>
           data ? config.patchEvent(data, cell, points) : data,
         );
+        // Erased scores may be on screen. Don't wait for the burst to end.
+        if (options.forceOverwrite) {
+          void queryClient.invalidateQueries({ queryKey: config.eventQueryKey });
+        }
       },
       onSettled: ({ observed }) => {
         for (const queryKey of config.relatedQueryKeys) {
@@ -176,9 +183,10 @@ export function useScoreEntry<TData>({
     commit: (key: string) => queue.commit(key),
     revert: (key: string) => queue.discardDraft(key),
     retry: (key: string) => queue.retry(key),
+    overwrite: (key: string) => queue.overwrite(key),
     retryAll: () => queue.retryAll(),
     discard: (key: string) => {
-      queue.discard(key);
+      if (!queue.discard(key)) return;
       // A save that timed out may still have gone through.
       void queryClient.invalidateQueries({ queryKey: config.eventQueryKey });
     },

@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { ScorecardGrid } from "~/components/schedule/scorecard-grid";
 import { usePermissions } from "~/hooks/use-permissions";
-import { useScoreEntry } from "~/hooks/use-score-entry";
+import { useScoreEntry, type ScoreEntryControls } from "~/hooks/use-score-entry";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
 import {
   patchPlayoffScore,
@@ -61,9 +62,9 @@ function PlayoffScorecard({
     matchups,
     isFetching,
     eventQueryKey: trpc.playoff.getEventMatchupsForScoring.queryKey({ eventId }),
-    saveScore: ({ matchupId, teamId, set }, points, signal) =>
+    saveScore: ({ matchupId, teamId, set }, points, { signal, forceOverwrite }) =>
       trpcClient.playoff.saveSetScore.mutate(
-        { seasonId, matchupId, teamId, set, points },
+        { seasonId, matchupId, teamId, set, points, forceOverwrite },
         { signal },
       ),
     patchEvent: patchPlayoffScore,
@@ -76,5 +77,38 @@ function PlayoffScorecard({
     refetchEventAfterSaves: true,
   });
 
-  return <ScorecardGrid title={name} matchups={matchups} scoreEntry={scoreEntry} />;
+  return (
+    <>
+      <ScorecardGrid title={name} matchups={matchups} scoreEntry={scoreEntry} />
+      <OverwriteDialog scoreEntry={scoreEntry} />
+    </>
+  );
+}
+
+/** Asks about one refused score at a time. Nothing is sent again until it is answered. */
+function OverwriteDialog({ scoreEntry }: { scoreEntry: ScoreEntryControls }) {
+  const conflict = scoreEntry.entries.find((entry) => entry.error?.overwritable);
+  if (!conflict) return null;
+
+  const { cell, points, error } = conflict;
+  const key = scoreCellKey(cell);
+  const edit =
+    points === null ? `Clearing ${cell.label}` : `${cell.label}: ${points} points`;
+
+  return (
+    <ConfirmDialog
+      key={key}
+      open
+      // Also runs after confirming, when there is nothing left to discard.
+      onOpenChange={(open) => {
+        if (!open) scoreEntry.discard(key);
+      }}
+      title="Overwrite later playoff scores?"
+      description={`${edit}. ${error?.message} Overwriting saves this score and clears the scores of those games.`}
+      cancelLabel="Keep existing"
+      confirmLabel="Overwrite & clear downstream scores"
+      destructive
+      onConfirm={() => scoreEntry.overwrite(key)}
+    />
+  );
 }

@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { CandidateMiniGrid } from "~/components/schedule/candidate-mini-grid";
 import {
   Accordion,
@@ -82,6 +84,7 @@ export function CandidateCompare({
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [confirming, setConfirming] = useState<ScheduleDraftCandidate | null>(null);
 
   const applyMutation = useMutation(trpc.scheduleDraft.apply.mutationOptions());
   const clearMutation = useMutation(trpc.scheduleDraft.clear.mutationOptions());
@@ -229,7 +232,7 @@ export function CandidateCompare({
                 <Button
                   type="button"
                   className="w-full"
-                  onClick={() => handleApply(candidate.id)}
+                  onClick={() => setConfirming(candidate)}
                   disabled={applyMutation.isPending || clearMutation.isPending}
                 >
                   {isApplying ? (
@@ -246,6 +249,20 @@ export function CandidateCompare({
           );
         })}
       </div>
+
+      {confirming && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setConfirming(null);
+          }}
+          title={`Apply ${confirming.name}?`}
+          description="This replaces the current live schedule, including its game nights and matchup placements. You can't undo it."
+          confirmLabel="Replace live schedule"
+          destructive
+          onConfirm={() => void handleApply(confirming.id)}
+        />
+      )}
     </section>
   );
 }
