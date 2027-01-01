@@ -109,6 +109,9 @@ function SeasonOverviewPage() {
     });
   };
 
+  // The season layout redirects when the season doesn't exist.
+  if (!season) return null;
+
   return (
     <div className="container mx-auto px-4 py-8">
       {/* Season header info */}

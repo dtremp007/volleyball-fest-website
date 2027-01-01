@@ -320,7 +320,8 @@ function GeneratePage() {
             Generate Schedule
           </h2>
           <p className="text-muted-foreground mt-2">
-            Select dates and configure schedule settings for {season.name}
+            Select dates and configure schedule settings for{" "}
+            {season?.name ?? "this season"}
           </p>
         </div>
         {hasExistingSchedule ? (

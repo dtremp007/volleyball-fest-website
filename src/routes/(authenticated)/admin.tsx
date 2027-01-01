@@ -8,6 +8,9 @@ import { LAST_SEASON_STORAGE_KEY, selectAdminEntrySeason } from "~/lib/season-na
 export const Route = createFileRoute("/(authenticated)/admin")({
   component: AdminEntryPage,
   loader: async ({ context }) => {
+    // The layout shows "No access" instead of this page.
+    if (!context.role) return { seasons: [] };
+
     const seasons = await context.queryClient.fetchQuery(
       context.trpc.season.getAll.queryOptions(),
     );

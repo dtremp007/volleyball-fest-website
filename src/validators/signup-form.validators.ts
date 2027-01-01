@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { isSafeLogoUrl } from "~/lib/uploads/logo-url";
+
 export const signupPositionEnum = z.enum([
   "setter",
   "opposite",
@@ -34,6 +36,8 @@ export const teamDetailsSchema = z.object({
 });
 
 export const signupFormSchema = teamDetailsSchema.extend({
+  // Format only; the server also checks that the logo is in our storage.
+  logoUrl: z.string().refine(isSafeLogoUrl, "La imagen del logo no es válida"),
   acceptTerms: z.boolean().refine((val) => val === true, {
     message: "Debes aceptar los términos y condiciones",
   }),

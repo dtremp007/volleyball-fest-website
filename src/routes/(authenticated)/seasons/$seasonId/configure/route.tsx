@@ -54,8 +54,8 @@ function ConfigureLayout() {
       <div className="mb-6">
         <h2 className="text-2xl font-semibold tracking-tight">Configure Groups</h2>
         <p className="text-muted-foreground mt-2">
-          Set groups and games per team for {season.name}, then generate matchups for each
-          category.
+          Set groups and games per team for {season?.name ?? "this season"}, then generate
+          matchups for each category.
         </p>
       </div>
 

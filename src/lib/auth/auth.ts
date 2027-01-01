@@ -69,13 +69,8 @@ export const auth = betterAuth({
     tanstackStartCookies(),
   ],
 
-  // https://www.better-auth.com/docs/concepts/session-management#session-caching
-  session: {
-    cookieCache: {
-      enabled: true,
-      maxAge: 5 * 60, // 5 minutes
-    },
-  },
+  // Leave `session.cookieCache` off: the admin plugin's endpoints would trust the
+  // cached role, so a demoted admin could promote themselves back.
 
   // Existing users only; accounts are created by invite or by an admin.
   // https://www.better-auth.com/docs/concepts/oauth

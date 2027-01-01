@@ -1,6 +1,5 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { addDays, isWithinInterval, startOfDay, subDays } from "date-fns";
 import z from "zod";
 
 import { EventMatchupsScoreTable } from "~/components/schedule/event-matchups-score-table";
@@ -8,6 +7,7 @@ import { Label } from "~/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "~/components/ui/native-select";
 import { assertPermission } from "~/lib/permix/assert";
 import { loadCachedFirst } from "~/lib/query/load-cached-first";
+import { selectScorecardEvent } from "~/lib/schedule/scorecard-event";
 import { formatEventDateForDisplay } from "~/lib/schedule/slot-times";
 import { useTRPC } from "~/trpc/react";
 
@@ -17,26 +17,6 @@ function formatEventDate(event: { date: string }) {
     day: "numeric",
     year: "numeric",
   });
-}
-
-/** Defaults to the event closest to today unless the URL names a known one. */
-function selectScorecardEvent(
-  schedule: { id: string; date: string }[],
-  eventId: string | undefined,
-) {
-  const today = startOfDay(new Date());
-  const range = { start: subDays(today, 2), end: addDays(today, 2) };
-  const eventWithin2Days = schedule.find((e) => {
-    const eventDate = startOfDay(formatEventDateForDisplay(e.date));
-    return isWithinInterval(eventDate, range);
-  });
-
-  const defaultEventId = eventWithin2Days?.id ?? null;
-  const selectedEventId = schedule.some((event) => event.id === eventId)
-    ? eventId!
-    : defaultEventId;
-
-  return { defaultEventId, selectedEventId };
 }
 
 export const Route = createFileRoute("/(authenticated)/seasons/$seasonId/scorecard")({

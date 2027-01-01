@@ -28,6 +28,26 @@ export const UPLOAD_MESSAGES: Record<UploadLocale, UploadMessages> = {
   },
 };
 
+export const AVATAR_LABELS: Record<
+  UploadLocale,
+  { upload: string; change: string; remove: string; file: string; alt: string }
+> = {
+  en: {
+    upload: "Upload image",
+    change: "Change image",
+    remove: "Remove image",
+    file: "Upload image file",
+    alt: "Uploaded image",
+  },
+  es: {
+    upload: "Subir imagen",
+    change: "Cambiar imagen",
+    remove: "Quitar imagen",
+    file: "Subir archivo de imagen",
+    alt: "Imagen subida",
+  },
+};
+
 /** Falls back to the generic failure for responses the handler did not write. */
 export function getUploadErrorMessage(locale: UploadLocale, code: unknown): string {
   const messages = UPLOAD_MESSAGES[locale];

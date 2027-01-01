@@ -1,6 +1,7 @@
 import type { TRPCRouterRecord } from "@trpc/server";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { env } from "~/env/server";
 import { db } from "~/lib/db";
 import { getPublicSeasonContext } from "~/lib/db/queries/season";
 import {
@@ -17,6 +18,7 @@ import {
   updateTeamsCategory,
 } from "~/lib/db/queries/team";
 import { normalizeUnavailableDates } from "~/lib/unavailable-dates";
+import { isStoredLogoUrl } from "~/lib/uploads/logo-url";
 import { permix, protectedProcedure, publicProcedure } from "~/trpc/init";
 import {
   adminTeamUpdateSchema,
@@ -69,6 +71,13 @@ export const teamRouter = {
       });
     }
 
+    if (!isStoredLogoUrl(input.logoUrl, env.R2_PUBLIC_URL)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "La imagen del logo no es válida",
+      });
+    }
+
     const { acceptTerms: _acceptTerms, acceptCost: _acceptCost, ...details } = input;
     void _acceptTerms;
     void _acceptCost;
@@ -90,6 +99,18 @@ export const teamRouter = {
       }),
     )
     .mutation(async ({ input }) => {
+      const { logoUrl } = input.data;
+      if (!isStoredLogoUrl(logoUrl, env.R2_PUBLIC_URL)) {
+        // Older logos may live elsewhere; they only have to stay as they are.
+        const existing = await getTeamForSeason(db, input.seasonId, input.teamId);
+        if (existing?.logoUrl !== logoUrl) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Upload the logo instead of linking to another site.",
+          });
+        }
+      }
+
       await updateTeamForSeason(
         db,
         input.seasonId,

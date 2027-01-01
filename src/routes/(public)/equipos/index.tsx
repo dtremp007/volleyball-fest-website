@@ -13,13 +13,15 @@ import {
   CardTitle,
 } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
+import { loadCachedFirst } from "~/lib/query/load-cached-first";
 import { useTRPC } from "~/trpc/react";
 
 export const Route = createFileRoute("/(public)/equipos/")({
   component: EquiposPage,
   pendingComponent: TeamsPending,
   loader: async ({ context }) => {
-    await context.queryClient.ensureQueryData(
+    await loadCachedFirst(
+      context.queryClient,
       context.trpc.team.listPublicCurrent.queryOptions(),
     );
   },
