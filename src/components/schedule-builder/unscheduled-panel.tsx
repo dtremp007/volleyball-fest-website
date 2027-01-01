@@ -4,15 +4,9 @@ import { memo, useMemo } from "react";
 import { cn } from "~/lib/utils";
 import { UnscheduledMatchupBlock } from "./matchup-block";
 import { useScheduleStore } from "./store";
-import type { Matchup } from "./types";
 
-type UnscheduledPanelProps = {
-  matchupsByCategory: Record<string, Matchup[]>;
-};
-
-export const UnscheduledPanel = memo(function UnscheduledPanel({
-  matchupsByCategory,
-}: UnscheduledPanelProps) {
+export const UnscheduledPanel = memo(function UnscheduledPanel() {
+  const matchupsByCategory = useScheduleStore((state) => state.matchupsByCategory);
   const matchups = useScheduleStore((state) => state.unscheduledMatchups);
 
   const { isOver, setNodeRef, active } = useDroppable({
