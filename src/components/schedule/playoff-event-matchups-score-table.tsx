@@ -1,262 +1,80 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
-import { toast } from "sonner";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "~/components/ui/table";
+import { ScorecardGrid } from "~/components/schedule/scorecard-grid";
 import { usePermissions } from "~/hooks/use-permissions";
+import { useScoreEntry } from "~/hooks/use-score-entry";
 import { calculatePlayoffWinner } from "~/lib/playoffs/winner";
-import { useTRPC } from "~/trpc/react";
+import {
+  patchPlayoffScore,
+  scoreCellKey,
+  type ScorecardMatchup,
+} from "~/lib/scorecard/model";
+import { useTRPC, useTRPCClient } from "~/trpc/react";
+import type { RouterOutputs } from "~/trpc/router";
 
-type Props = {
-  eventId: string;
-};
+type EventData = NonNullable<RouterOutputs["playoff"]["getEventMatchupsForScoring"]>;
 
-function ScoreInput({
-  value,
-  onChange,
-  onBlur,
-  onKeyDown,
-  inputRef,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  onBlur: () => void;
-  onKeyDown: (event: React.KeyboardEvent) => void;
-  inputRef: React.RefObject<HTMLInputElement | null>;
-}) {
-  return (
-    <input
-      ref={inputRef}
-      type="text"
-      inputMode="numeric"
-      pattern="[0-9]*"
-      data-playoff-score-cell="true"
-      className="focus:bg-primary/10 focus:ring-primary h-8 w-full rounded-none border bg-transparent px-1 text-center tabular-nums outline-none focus:ring-1"
-      value={value}
-      onChange={(event) => onChange(event.target.value.replace(/[^\d]/g, ""))}
-      onFocus={(event) => event.currentTarget.select()}
-      onBlur={onBlur}
-      onKeyDown={onKeyDown}
-    />
-  );
-}
+function toScorecardMatchup(matchup: EventData["matchups"][number]): ScorecardMatchup {
+  const winner = calculatePlayoffWinner(matchup);
 
-function EditableScoreCell({
-  score,
-  matchupId,
-  teamId,
-  set,
-  onSave,
-}: {
-  score: number | null;
-  matchupId: string;
-  teamId: string;
-  set: number;
-  onSave: (params: {
-    matchupId: string;
-    teamId: string;
-    set: number;
-    points: number;
-  }) => Promise<boolean>;
-}) {
-  const initialValue = score !== null ? String(score) : "";
-  const [localValue, setLocalValue] = React.useState(initialValue);
-  const lastCommittedValueRef = React.useRef(initialValue);
-  const prevScoreRef = React.useRef(score);
-  const isCommittingRef = React.useRef(false);
-  const inputRef = React.useRef<HTMLInputElement>(null);
-
-  if (prevScoreRef.current !== score) {
-    prevScoreRef.current = score;
-    if (!isCommittingRef.current) {
-      const externalValue = score !== null ? String(score) : "";
-      lastCommittedValueRef.current = externalValue;
-      setLocalValue(externalValue);
-    }
-  }
-
-  const commitValue = React.useCallback(async () => {
-    if (isCommittingRef.current) return false;
-
-    const trimmedValue = localValue.trim();
-    if (!trimmedValue.length) {
-      setLocalValue(lastCommittedValueRef.current);
-      return false;
-    }
-
-    const parsed = Number.parseInt(trimmedValue, 10);
-    if (Number.isNaN(parsed) || parsed < 0) {
-      setLocalValue(lastCommittedValueRef.current);
-      return false;
-    }
-
-    const normalizedValue = String(parsed);
-    if (normalizedValue === lastCommittedValueRef.current) {
-      setLocalValue(normalizedValue);
-      return false;
-    }
-
-    isCommittingRef.current = true;
-    try {
-      const didSave = await onSave({ matchupId, teamId, set, points: parsed });
-      if (didSave) {
-        lastCommittedValueRef.current = normalizedValue;
-        setLocalValue(normalizedValue);
-        return true;
-      }
-      setLocalValue(lastCommittedValueRef.current);
-      return false;
-    } finally {
-      isCommittingRef.current = false;
-    }
-  }, [localValue, matchupId, teamId, set, onSave]);
-
-  const focusRelativeCell = (direction: 1 | -1) => {
-    const currentInput = inputRef.current;
-    if (!currentInput) return;
-    const editableCells = Array.from(
-      document.querySelectorAll<HTMLInputElement>(
-        'input[data-playoff-score-cell="true"]',
-      ),
-    );
-    const currentIndex = editableCells.indexOf(currentInput);
-    const target = editableCells[currentIndex + direction];
-    target?.focus();
-    target?.select();
+  return {
+    id: matchup.id,
+    title: `${matchup.category} · ${matchup.label}`,
+    bestOf: matchup.bestOf,
+    sides: matchup.teams.map((slot) => ({
+      id: slot.id,
+      teamId: slot.teamId,
+      name: slot.teamName ?? slot.label,
+      isWinner: slot.teamId !== null && slot.teamId === winner?.winnerTeamId,
+    })),
+    scores: new Map(matchup.points.map((point) => [scoreCellKey(point), point.points])),
   };
-
-  return (
-    <ScoreInput
-      inputRef={inputRef}
-      value={localValue}
-      onChange={setLocalValue}
-      onBlur={() => void commitValue()}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void commitValue();
-          focusRelativeCell(event.shiftKey ? -1 : 1);
-        }
-        if (event.key === "Tab") {
-          void commitValue();
-        }
-      }}
-    />
-  );
 }
 
-export function PlayoffEventMatchupsScoreTable({ eventId }: Props) {
+export function PlayoffEventMatchupsScoreTable({ eventId }: { eventId: string }) {
   const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  const { data } = useQuery(
+  const { data, isFetching } = useQuery(
     trpc.playoff.getEventMatchupsForScoring.queryOptions({ eventId }),
   );
   const { check } = usePermissions();
 
-  const scoreQueryKey = trpc.playoff.getEventMatchupsForScoring.queryKey({ eventId });
-  const { mutateAsync: saveSetScore } = useMutation(
-    trpc.playoff.saveSetScore.mutationOptions({
-      onSuccess: () => {
-        void queryClient.invalidateQueries({ queryKey: scoreQueryKey });
-      },
-      onError: (error) => toast.error(error.message),
-    }),
-  );
+  if (!check("score.update") || !data) return null;
+  return <PlayoffScorecard key={eventId} data={data} isFetching={isFetching} />;
+}
 
-  const handleSave = React.useCallback(
-    async (params: {
-      matchupId: string;
-      teamId: string;
-      set: number;
-      points: number;
-    }) => {
-      if (!data) return false;
-      try {
-        await saveSetScore({ seasonId: data.event.seasonId, ...params });
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    [data, saveSetScore],
-  );
+function PlayoffScorecard({
+  data,
+  isFetching,
+}: {
+  data: EventData;
+  isFetching: boolean;
+}) {
+  const trpc = useTRPC();
+  const trpcClient = useTRPCClient();
+  const { id: eventId, name, seasonId } = data.event;
+  const matchups = React.useMemo(() => data.matchups.map(toScorecardMatchup), [data]);
 
-  if (!check("score.update") || !data || data.matchups.length === 0) return null;
+  const scoreEntry = useScoreEntry<EventData>({
+    kind: "playoff",
+    seasonId,
+    eventId,
+    matchups,
+    isFetching,
+    eventQueryKey: trpc.playoff.getEventMatchupsForScoring.queryKey({ eventId }),
+    saveScore: ({ matchupId, teamId, set }, points, signal) =>
+      trpcClient.playoff.saveSetScore.mutate(
+        { seasonId, matchupId, teamId, set, points },
+        { signal },
+      ),
+    patchEvent: patchPlayoffScore,
+    relatedQueryKeys: [
+      trpc.playoff.pathKey(),
+      trpc.matchup.getPublicUnifiedSchedule.pathKey(),
+      trpc.matchup.getPublicTeamSchedule.pathKey(),
+    ],
+    // A decided game fills slots in later games, possibly on this same event.
+    refetchEventAfterSaves: true,
+  });
 
-  const { event, matchups } = data;
-  const maxSets = Math.max(1, ...matchups.map((matchup) => matchup.bestOf));
-  const setNumbers = Array.from({ length: maxSets }, (_, index) => index + 1);
-
-  return (
-    <div className="mx-auto my-8 max-w-6xl">
-      <h3 className="mb-4 text-lg font-semibold">{event.name}</h3>
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Matchup</TableHead>
-            {setNumbers.map((setNumber) => (
-              <TableHead key={setNumber} className="text-center">
-                Set {setNumber}
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {matchups.flatMap((matchup) => {
-            const winner = calculatePlayoffWinner({
-              bestOf: matchup.bestOf,
-              teams: matchup.teams,
-              points: matchup.points,
-            });
-            const setsForMatchup = setNumbers.filter((set) => set <= matchup.bestOf);
-
-            return matchup.teams.map((slot, slotIndex) => {
-              const teamId = slot.teamId;
-              const isWinner = teamId === winner?.winnerTeamId;
-
-              return (
-                <TableRow
-                  key={slot.id}
-                  className={slotIndex === 0 ? "border-t-2" : undefined}
-                >
-                  <TableCell className={isWinner ? "font-semibold" : undefined}>
-                    {slot.teamName ?? slot.label}
-                    <span className="text-muted-foreground ml-2 text-xs">
-                      {matchup.label}
-                    </span>
-                  </TableCell>
-                  {setNumbers.map((setNumber) => {
-                    if (!setsForMatchup.includes(setNumber) || !teamId) {
-                      return <TableCell key={setNumber} className="bg-muted/30" />;
-                    }
-
-                    const setScore = matchup.points.find(
-                      (point) => point.teamId === teamId && point.set === setNumber,
-                    );
-                    return (
-                      <TableCell key={setNumber} className="text-center">
-                        <EditableScoreCell
-                          score={setScore?.points ?? null}
-                          matchupId={matchup.id}
-                          teamId={teamId}
-                          set={setNumber}
-                          onSave={handleSave}
-                        />
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              );
-            });
-          })}
-        </TableBody>
-      </Table>
-    </div>
-  );
+  return <ScorecardGrid title={name} matchups={matchups} scoreEntry={scoreEntry} />;
 }

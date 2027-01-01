@@ -312,7 +312,8 @@ export async function saveSetScore(
     matchupId: string;
     teamId: string;
     set: number;
-    points: number;
+    /** `null` clears the score. */
+    points: number | null;
   },
 ) {
   const [matchupRow] = await db
@@ -332,6 +333,19 @@ export async function saveSetScore(
 
   if (params.teamId !== matchupRow.teamAId && params.teamId !== matchupRow.teamBId) {
     throw new Error("Invalid team");
+  }
+
+  if (params.points === null) {
+    await db
+      .delete(schema.points)
+      .where(
+        and(
+          eq(schema.points.matchupId, params.matchupId),
+          eq(schema.points.teamId, params.teamId),
+          eq(schema.points.set, params.set),
+        ),
+      );
+    return;
   }
 
   await db

@@ -84,6 +84,7 @@ function PlayoffScorecardPage() {
         <Label htmlFor="playoff-scorecard-event">Playoff event</Label>
         <NativeSelect
           id="playoff-scorecard-event"
+          className="h-11"
           value={manualEventId ?? selectedEventId ?? ""}
           onChange={(event) => {
             navigate({

@@ -416,7 +416,7 @@ export const matchupRouter = {
         matchupId: z.string(),
         teamId: z.string(),
         set: z.number().int().positive(),
-        points: z.number().int().min(0),
+        points: z.number().int().min(0).nullable(),
       }),
     )
     .mutation(async ({ input }) => {
