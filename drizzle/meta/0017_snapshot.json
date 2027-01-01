@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9f24764f-e5bc-41ae-9a71-7b9281602e53",
-  "prevId": "afcd4740-8906-46ae-846a-8476eb610360",
+  "id": "1a75c899-aa0b-478a-a50c-dc112136896c",
+  "prevId": "6db4e773-e1cb-40de-bdcd-dd151cb24b50",
   "tables": {
     "account": {
       "name": "account",
@@ -469,22 +469,7 @@
           "default": 60
         }
       },
-      "indexes": {
-        "playoff_matchup_seasonId_idx": {
-          "name": "playoff_matchup_seasonId_idx",
-          "columns": [
-            "season_id"
-          ],
-          "isUnique": false
-        },
-        "playoff_matchup_eventId_idx": {
-          "name": "playoff_matchup_eventId_idx",
-          "columns": [
-            "event_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "playoff_matchup_season_id_season_id_fk": {
           "name": "playoff_matchup_season_id_season_id_fk",
@@ -584,22 +569,7 @@
           "default": "'winner'"
         }
       },
-      "indexes": {
-        "playoff_matchup_team_matchupId_idx": {
-          "name": "playoff_matchup_team_matchupId_idx",
-          "columns": [
-            "matchup_id"
-          ],
-          "isUnique": false
-        },
-        "playoff_matchup_team_dependsOn_idx": {
-          "name": "playoff_matchup_team_dependsOn_idx",
-          "columns": [
-            "depends_on"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "playoff_matchup_team_matchup_id_playoff_matchup_id_fk": {
           "name": "playoff_matchup_team_matchup_id_playoff_matchup_id_fk",
@@ -685,15 +655,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "playoff_point_seasonId_idx": {
-          "name": "playoff_point_seasonId_idx",
-          "columns": [
-            "season_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "playoff_point_team_id_team_id_fk": {
           "name": "playoff_point_team_id_team_id_fk",
@@ -780,15 +742,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "playoff_schedule_event_seasonId_idx": {
-          "name": "playoff_schedule_event_seasonId_idx",
-          "columns": [
-            "season_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "playoff_schedule_event_season_id_season_id_fk": {
           "name": "playoff_schedule_event_season_id_season_id_fk",
@@ -877,22 +831,7 @@
           "default": 3
         }
       },
-      "indexes": {
-        "matchup_seasonId_idx": {
-          "name": "matchup_seasonId_idx",
-          "columns": [
-            "season_id"
-          ],
-          "isUnique": false
-        },
-        "matchup_eventId_idx": {
-          "name": "matchup_eventId_idx",
-          "columns": [
-            "event_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "matchup_team_a_id_team_id_fk": {
           "name": "matchup_team_a_id_team_id_fk",
@@ -1160,15 +1099,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "schedule_event_seasonId_idx": {
-          "name": "schedule_event_seasonId_idx",
-          "columns": [
-            "season_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "schedule_event_season_id_season_id_fk": {
           "name": "schedule_event_season_id_season_id_fk",
@@ -1430,16 +1361,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "player_seasonId_teamId_idx": {
-          "name": "player_seasonId_teamId_idx",
-          "columns": [
-            "season_id",
-            "team_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "player_position_id_position_id_fk": {
           "name": "player_position_id_position_id_fk",
@@ -1514,15 +1436,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "points_seasonId_idx": {
-          "name": "points_seasonId_idx",
-          "columns": [
-            "season_id"
-          ],
-          "isUnique": false
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "points_team_id_team_id_fk": {
           "name": "points_team_id_team_id_fk",

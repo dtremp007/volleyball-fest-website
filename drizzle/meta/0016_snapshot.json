@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "afcd4740-8906-46ae-846a-8476eb610360",
+  "id": "6db4e773-e1cb-40de-bdcd-dd151cb24b50",
   "prevId": "b73c39a7-7189-4a86-8993-0ee5861933ed",
   "tables": {
     "account": {
@@ -276,7 +276,7 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "'scorekeeper'"
+          "default": "'admin'"
         },
         "banned": {
           "name": "banned",
